@@ -184,7 +184,7 @@ impl Simulation {
                     .operations
                     .get_mut(&id)
                     .ok_or(SimError::UnknownOperation)?;
-                if operation.stage != Stage::InFlight {
+                if !matches!(operation.stage, Stage::InFlight | Stage::Attempted) {
                     return Err(SimError::InvalidTransition);
                 }
                 operation.stage = match outcome {
