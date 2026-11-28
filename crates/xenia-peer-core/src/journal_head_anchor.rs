@@ -775,6 +775,135 @@ mod tests {
     }
 
     #[test]
+    fn a3_owner_is_invoked_only_with_a_live_witness_anchored_attempt() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingOwner {
+            calls: AtomicUsize,
+        }
+
+        impl A3EffectOwner for CountingOwner {
+            type Receipt = (OperationId, u64);
+            type Error = ();
+
+            fn invoke_once(
+                &mut self,
+                permit: A3EffectOwnerPermit,
+            ) -> Result<Self::Receipt, Self::Error> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok((
+                    permit.snapshot().operation_id,
+                    permit.witness_generation(),
+                ))
+            }
+        }
+
+        let path = test_path();
+        let session = [0xA0; 32];
+        let operation_id = OperationId([0x70; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 30)
+            .unwrap_or_else(|error| panic!("open failed: {error:?}"));
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness).unwrap();
+        journal
+            .admit(operation_id, 1, context(session, 0x70), 1, [0x80; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x81; 32]).unwrap();
+        let attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap();
+
+        let mut owner = CountingOwner {
+            calls: AtomicUsize::new(0),
+        };
+        let receipt = invoke_a3_effect_once(&journal, &witness, attempted, &mut owner).unwrap();
+
+        assert_eq!(receipt.0, operation_id);
+        assert_eq!(receipt.1, 2);
+        assert_eq!(owner.calls.load(Ordering::SeqCst), 1);
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
+    fn a3_owner_is_not_invoked_if_live_witness_disappears_after_minting() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingOwner {
+            calls: AtomicUsize,
+        }
+
+        impl A3EffectOwner for CountingOwner {
+            type Receipt = ();
+            type Error = ();
+
+            fn invoke_once(
+                &mut self,
+                _permit: A3EffectOwnerPermit,
+            ) -> Result<Self::Receipt, Self::Error> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        struct Unavailable;
+        impl JournalHeadWitness for Unavailable {
+            fn load(
+                &self,
+                _session_fingerprint: [u8; 32],
+            ) -> Result<Option<JournalHeadCheckpoint>, JournalHeadWitnessError> {
+                Err(JournalHeadWitnessError::Unavailable)
+            }
+
+            fn compare_and_swap(
+                &self,
+                _session_fingerprint: [u8; 32],
+                _expected_generation: Option<u64>,
+                _next: JournalHeadCheckpoint,
+            ) -> Result<JournalHeadCheckpoint, JournalHeadWitnessError> {
+                Err(JournalHeadWitnessError::Unavailable)
+            }
+        }
+
+        let path = test_path();
+        let session = [0xA5; 32];
+        let operation_id = OperationId([0x75; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 35).unwrap();
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness).unwrap();
+        journal
+            .admit(operation_id, 1, context(session, 0x75), 1, [0x8A; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x8B; 32]).unwrap();
+        let attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap();
+
+        let mut owner = CountingOwner {
+            calls: AtomicUsize::new(0),
+        };
+        assert!(matches!(
+            invoke_a3_effect_once(&journal, &Unavailable, attempted, &mut owner),
+            Err(A3EffectInvocationError::Anchor(
+                JournalHeadAnchorError::Witness(JournalHeadWitnessError::Unavailable)
+            ))
+        ));
+        assert_eq!(owner.calls.load(Ordering::SeqCst), 0);
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
     fn attempted_capability_requires_external_witness_checkpoint() {
         let path = test_path();
         let session = [0xA1; 32];
