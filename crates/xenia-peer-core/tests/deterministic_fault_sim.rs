@@ -243,10 +243,7 @@ impl Simulation {
     }
 
     fn attempt(&mut self, id: OperationId) -> Result<(), SimError> {
-        let operation = self
-            .operations
-            .get(&id)
-            .ok_or(SimError::UnknownOperation)?;
+        let operation = self.operations.get(&id).ok_or(SimError::UnknownOperation)?;
         if operation.stage != Stage::Admitted {
             return Err(SimError::InvalidTransition);
         }
@@ -258,10 +255,7 @@ impl Simulation {
     }
 
     fn begin_dispatch(&mut self, id: OperationId) -> Result<(), SimError> {
-        let operation = self
-            .operations
-            .get(&id)
-            .ok_or(SimError::UnknownOperation)?;
+        let operation = self.operations.get(&id).ok_or(SimError::UnknownOperation)?;
         if operation.stage != Stage::Attempted {
             return Err(SimError::InvalidTransition);
         }
@@ -334,10 +328,7 @@ impl Simulation {
     }
 
     fn retry(&self, id: OperationId) -> Result<(), SimError> {
-        let operation = self
-            .operations
-            .get(&id)
-            .ok_or(SimError::UnknownOperation)?;
+        let operation = self.operations.get(&id).ok_or(SimError::UnknownOperation)?;
         match operation.stage {
             Stage::Unknown => Err(SimError::UnknownCannotRetry),
             Stage::Admitted if operation.authority_epoch == self.active_authority_epoch => {
@@ -355,7 +346,10 @@ impl Simulation {
         OperationSummary {
             stage,
             effect_invocations: self.effect_invocations.get(&id).copied().unwrap_or(0),
-            peer_received: matches!(stage, Some(Stage::PeerReceived | Stage::ApplicationObserved)),
+            peer_received: matches!(
+                stage,
+                Some(Stage::PeerReceived | Stage::ApplicationObserved)
+            ),
             application_observed: stage == Some(Stage::ApplicationObserved),
             durable_record_count: self
                 .durable_wal
@@ -414,7 +408,7 @@ impl Scheduler {
         self.events
             .into_iter()
             .map(|((tick, order), event)| {
-                let result = simulation.apply(event.clone());
+                let result = simulation.apply(event);
                 (tick, order, event, result)
             })
             .collect()
@@ -599,7 +593,10 @@ fn durable_owner_and_peer_receipts_survive_restart_without_stage_promotion() {
 
     simulation.application_observed(id).unwrap();
     simulation.crash_restart().unwrap();
-    assert_eq!(simulation.summary(id).stage, Some(Stage::ApplicationObserved));
+    assert_eq!(
+        simulation.summary(id).stage,
+        Some(Stage::ApplicationObserved)
+    );
     assert!(simulation.summary(id).application_observed);
 }
 
@@ -684,9 +681,18 @@ fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
         }
     }
 
-    assert!(saw_unknown, "campaign did not cover ambiguous owner outcome");
-    assert!(saw_not_committed, "campaign did not cover revoke-before-begin");
-    assert!(saw_transport_accepted, "campaign did not cover local transport acceptance");
+    assert!(
+        saw_unknown,
+        "campaign did not cover ambiguous owner outcome"
+    );
+    assert!(
+        saw_not_committed,
+        "campaign did not cover revoke-before-begin"
+    );
+    assert!(
+        saw_transport_accepted,
+        "campaign did not cover local transport acceptance"
+    );
     assert!(saw_peer_received, "campaign did not cover peer receipt");
     assert!(
         saw_application_observed,
