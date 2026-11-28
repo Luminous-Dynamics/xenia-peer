@@ -1,0 +1,111 @@
+# Deterministic effect-lifecycle fault model v0.1
+
+**Status:** preregistered model-only tranche; not production qualification.
+
+**Issue:** [#557](https://github.com/Luminous-Dynamics/xenia-peer/issues/557)
+
+## Why this work exists
+
+Xenia's critical correctness property is not merely that a packet was sent or a function returned success. It is that one authorized operation has one stable identity and a defensible sequence of evidence from admission through effect execution, receipt, observation and reconciliation.
+
+The failure cases are schedule-dependent: revoke can race dispatch admission; a process can stop between a durable attempt marker and the actual transport call; a transport future can be cancelled after a partial write; and a process can die after an owner accepted an effect but before the receipt is durably recorded. Ordinary unit tests rarely explore all meaningful orderings, while wall-clock stress tests can produce failures that are difficult to replay.
+
+This tranche adds a small Rust-only reference model with a deterministic scheduler. It intentionally starts below the production integration boundary.
+
+## What the first executable tranche covers
+
+The test file is at:
+
+- `crates/xenia-peer-core/tests/deterministic_fault_sim.rs`
+
+It models the minimum stage distinctions:
+
+```text
+Admitted
+  -> Attempted
+  -> InFlight
+  -> TransportAccepted
+  -> PeerReceived
+  -> ApplicationObserved
+
+Attempted without a durable owner result
+  -> Unknown
+
+Attempted + revoke wins before begin_dispatch
+  -> NotCommitted
+```
+
+The test scheduler orders events by (virtual_tick, insertion_ordinal). Two events at the same tick therefore have an explicit, replayable order. A seed selects which side wins the revoke/begin race. The test campaign runs 1,024 seeds and repeats each seed to assert exact trace and final-state equality.
+
+The model makes three important boundaries explicit:
+
+1. **Admission is not attempt.** A durable admission that never reached the attempt barrier can be resumed only with the same operation ID, authority epoch and context.
+2. **Attempt is not proof of dispatch.** Recovery of an Attempted operation without a durable owner outcome is conservatively UNKNOWN, even when the crash could have happened just before the network call.
+3. **Transport acceptance is not remote observation.** TransportAccepted, PeerReceived and ApplicationObserved are separate states. No layer may silently promote one into another.
+
+The effect-invocation counter belongs to the external test oracle and survives simulated process restart. It is therefore capable of detecting a duplicate invocation even when the simulated process loses all volatile state.
+
+## What is deliberately not claimed
+
+This is a **reference model**, not a production adapter. It does not exercise the live dispatch gate, WAL writer, actual fsync, QUIC/TCP, the host OS, process termination, filesystem damage, VM rollback, Mycelix witnesses or cross-peer observation. It does not establish production throughput or tail latency. A green test of this file will qualify only this small model and its deterministic replay properties.
+
+The simplified in-memory WAL applies durable records atomically. The next storage tranche must introduce an explicit storage interface and distinguish append from sync, including torn writes, sync errors, ENOSPC, prefix truncation, rollback and crash boundaries. The next transport tranche must model partial writes, zero writes, timeout, cancellation and task abort, then compare those results with real carrier tests.
+
+## Preregistered campaign
+
+See [the machine-readable benchmark manifest](../../benchmarks/deterministic-effect-lifecycle-v0.1.json).
+
+The initial campaign covers:
+
+- crash after admission but before attempt;
+- crash after attempt but before owner outcome;
+- retry of UNKNOWN;
+- both revoke/begin-dispatch orders;
+- an already admitted in-flight operation resolving after revocation;
+- transport acceptance without peer receipt;
+- peer receipt without application observation;
+- stable ID with identical versus conflicting context;
+- exact replay of every seeded trace.
+
+The model metrics are schedules executed, unique transition edges, time to replay a known counterexample, first violated invariant and model CPU time. These are not production performance metrics. Simulated operations per second must never be compared against Kafka, Temporal, PostgreSQL, QUIC or real effect-owner throughput.
+
+## Research direction and industry comparison
+
+The design borrows specific strengths from established systems rather than claiming a new class of correctness by analogy:
+
+- **FoundationDB** demonstrates the value of deterministic simulation across a distributed system's clocks, networks, disks and failures. Xenia should adopt the replayable-seed discipline incrementally; this first model is nowhere near FoundationDB's simulator coverage.
+- **Loom and Shuttle** provide useful concurrency exploration and schedule-replay techniques for Rust. They complement, rather than replace, a virtual-time storage/network model.
+- **Jepsen-style history checking** is the model for validating externally visible histories and linearization properties, especially once a real effect owner is integrated.
+- **Kafka transactions** establish bounded exactly-once semantics inside a cooperating producer/broker/consumer boundary. Xenia should avoid global exactly-once language and instead make the effect owner participate in deduplication and receipts.
+- **Temporal Activities** make retry and idempotency explicit. Xenia's stricter policy for irreversible operations is that unresolved UNKNOWN is not automatically retried; an idempotency key alone cannot establish whether an external effect already occurred.
+- **TUF and Certificate Transparency** are useful analogies for rollback/freshness and append-only evidence. A local hash chain alone cannot prove that a valid suffix was not deleted or that an older valid snapshot was not restored; that requires an independently authenticated monotonic checkpoint.
+
+References:
+
+- FoundationDB simulation testing: https://github.com/apple/foundationdb/blob/main/documentation/sphinx/source/testing.rst
+- Loom: https://docs.rs/loom/latest/loom/
+- Shuttle: https://docs.rs/shuttle/latest/shuttle/
+- Jepsen analyses: https://jepsen.io/analyses
+- Kafka design: https://kafka.apache.org/design/
+- Temporal Activity idempotency: https://docs.temporal.io/activity-definition
+- The Update Framework specification: https://theupdateframework.github.io/specification/latest/
+- RFC 9162, Certificate Transparency v2: https://www.rfc-editor.org/rfc/rfc9162
+
+## Path to a field-leading qualification system
+
+The paradigm shift is to evaluate Xenia as an **evidence-carrying effect execution system**, not merely as a secure remote-session stack. The product should be able to answer, for every protected action: who authorized it, which exact identity was admitted, whether the attempt barrier was durably crossed, which component actually owned the effect, what that owner can prove, what was observed remotely, what remains unknown, and which independent checkpoint prevents silent history rollback.
+
+The next development stages are:
+
+1. Resolve the WAL/dispatch identity mismatch in [#556](https://github.com/Luminous-Dynamics/xenia-peer/issues/556). The same canonical ID must flow unchanged through admission, WAL, dispatch, owner receipt, reconciliation and checkpoint.
+2. Implement the complete verified WAL projection in [#554](https://github.com/Luminous-Dynamics/xenia-peer/issues/554). No session may become mutation-capable before recovery has accounted for every durable operation.
+3. Add storage fault injection: append/sync split, torn record, sync failure, ENOSPC, process kill at each boundary, suffix truncation, rollback and stale/forked witness.
+4. Add transport/effect-owner fault injection: partial and zero writes, timeout, cancellation, task abort, reconnect, duplicate request and delayed receipt.
+5. Add a history oracle and mutation testing. Deliberately re-enable UNKNOWN retry, permit stale-epoch dispatch, alias IDs, skip the Attempted sync, discard a WAL suffix or promote transport acceptance to peer observation; each mutant must be detected.
+6. Compare model outcomes against real multi-process, real filesystem, native transport and physical effect-owner runs. Keep each evidence class separately labelled.
+
+The integration remains gated by #556, #554 and #545. This PR does not silently relax those dependencies.
+
+## Acceptance boundary
+
+A passing exact-head test suite can qualify only the model cases in this document. The full #557 acceptance still requires replay artifacts containing the exact commit SHA, seed, initial state, event schedule and first violated invariant; killing every registered mutant; and separate real filesystem, transport and effect-owner qualification.
