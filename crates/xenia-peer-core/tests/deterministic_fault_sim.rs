@@ -476,6 +476,17 @@ fn replay_artifact_carries_commit_seed_initial_state_schedule_and_invariant() {
     assert!(artifact.contains("final_state="));
 }
 
+fn assert_replay_invariant(
+    condition: bool,
+    seed: u64,
+    report: &SeededReport,
+    invariant: &str,
+) {
+    if !condition {
+        panic!("{}", render_replay_artifact(seed, report, invariant));
+    }
+}
+
 fn run_seeded_trace(seed: u64) -> SeededReport {
     let id = OperationId(0x5845_4e49_4100_0000_0000_0000_0000_0001);
     let mut random_state = seed ^ 0x9E37_79B9_7F4A_7C15;
@@ -921,50 +932,99 @@ fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
     for seed in 0..1_024 {
         let first = run_seeded_trace(seed);
         let replay = run_seeded_trace(seed);
-        let artifact = render_replay_artifact(
-            seed,
-            &first,
-            "seeded_trace_replay_and_lifecycle_invariants",
-        );
-        assert_eq!(
-            first,
-            replay,
-            "seed {seed} did not replay exactly; replay artifact:\n{artifact}"
-        );
+        assert_replay_invariant(first == replay, seed, &first, "seeded_trace_replay_exact");
 
         match first.summary.stage {
             Some(Stage::Unknown) => {
                 saw_unknown = true;
-                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
-                assert!(
-                    first.trace.iter().any(|(_, _, event, result)| {
-                        matches!(event, SimEvent::Retry { .. })
-                            && *result == Err(SimError::UnknownCannotRetry)
-                    }),
-                    "seed {seed} failed to enforce the UNKNOWN retry barrier"
+                assert_replay_invariant(
+                    first.summary.effect_invocations == 1,
+                    seed,
+                    &first,
+                    "unknown_operation_must_not_be_duplicated",
+                );
+                let retry_rejected = first.trace.iter().any(|(_, _, event, result)| {
+                    matches!(event, SimEvent::Retry { .. })
+                        && *result == Err(SimError::UnknownCannotRetry)
+                });
+                assert_replay_invariant(
+                    retry_rejected,
+                    seed,
+                    &first,
+                    "unknown_retry_must_be_rejected",
                 );
             }
             Some(Stage::NotCommitted) => {
                 saw_not_committed = true;
-                assert_eq!(first.summary.effect_invocations, 0, "seed {seed}");
+                assert_replay_invariant(
+                    first.summary.effect_invocations == 0,
+                    seed,
+                    &first,
+                    "revoke_wins_means_no_effect_invocation",
+                );
             }
             Some(Stage::TransportAccepted) => {
                 saw_transport_accepted = true;
-                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
-                assert!(!first.summary.peer_received, "seed {seed}");
-                assert!(!first.summary.application_observed, "seed {seed}");
+                assert_replay_invariant(
+                    first.summary.effect_invocations == 1,
+                    seed,
+                    &first,
+                    "transport_accepted_operation_invoked_once",
+                );
+                assert_replay_invariant(
+                    !first.summary.peer_received,
+                    seed,
+                    &first,
+                    "transport_acceptance_must_not_imply_peer_receipt",
+                );
+                assert_replay_invariant(
+                    !first.summary.application_observed,
+                    seed,
+                    &first,
+                    "transport_acceptance_must_not_imply_application_observation",
+                );
             }
             Some(Stage::PeerReceived) => {
                 saw_peer_received = true;
-                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
-                assert!(first.summary.peer_received, "seed {seed}");
-                assert!(!first.summary.application_observed, "seed {seed}");
+                assert_replay_invariant(
+                    first.summary.effect_invocations == 1,
+                    seed,
+                    &first,
+                    "peer_received_operation_invoked_once",
+                );
+                assert_replay_invariant(
+                    first.summary.peer_received,
+                    seed,
+                    &first,
+                    "peer_receipt_preserved",
+                );
+                assert_replay_invariant(
+                    !first.summary.application_observed,
+                    seed,
+                    &first,
+                    "peer_receipt_must_not_imply_application_observation",
+                );
             }
             Some(Stage::ApplicationObserved) => {
                 saw_application_observed = true;
-                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
-                assert!(first.summary.peer_received, "seed {seed}");
-                assert!(first.summary.application_observed, "seed {seed}");
+                assert_replay_invariant(
+                    first.summary.effect_invocations == 1,
+                    seed,
+                    &first,
+                    "application_observed_operation_invoked_once",
+                );
+                assert_replay_invariant(
+                    first.summary.peer_received,
+                    seed,
+                    &first,
+                    "application_observation_requires_peer_receipt",
+                );
+                assert_replay_invariant(
+                    first.summary.application_observed,
+                    seed,
+                    &first,
+                    "application_observation_preserved",
+                );
             }
             other => panic!("seed {seed} ended in unexpected state: {other:?}"),
         }
