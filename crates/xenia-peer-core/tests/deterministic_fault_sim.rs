@@ -1048,3 +1048,233 @@ fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
         "campaign did not cover application observation"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Independent reference model for opaque, WAL-backed admission capabilities.
+// This deliberately models per-operation witness checks, not global WAL-head
+// equality: sibling journal appends must not invalidate an unchanged admission.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModelAdmissionCapability {
+    operation_id: OperationId,
+    authority_epoch: u64,
+    context_digest: [u8; 32],
+    admission_event_sequence: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModelCapabilityState {
+    Admitted,
+    Attempted,
+    Unknown,
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModelCapabilityOperation {
+    authority_epoch: u64,
+    context_digest: [u8; 32],
+    admission_event_sequence: u64,
+    state: ModelCapabilityState,
+    permit_issued: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModelCapabilityError {
+    UnknownOperation,
+    IdentityConflict,
+    StaleAdmission,
+    StaleAuthority,
+    DuplicatePermit,
+    NonMonotonicAuthority,
+}
+
+#[derive(Default)]
+struct ModelCapabilityJournal {
+    active_authority_epoch: u64,
+    next_event_sequence: u64,
+    operations: BTreeMap<OperationId, ModelCapabilityOperation>,
+}
+
+impl ModelCapabilityJournal {
+    fn new(active_authority_epoch: u64) -> Self {
+        Self {
+            active_authority_epoch,
+            next_event_sequence: 1,
+            operations: BTreeMap::new(),
+        }
+    }
+
+    fn append_event(&mut self) -> u64 {
+        let sequence = self.next_event_sequence;
+        self.next_event_sequence += 1;
+        sequence
+    }
+
+    fn admit(
+        &mut self,
+        operation_id: OperationId,
+        authority_epoch: u64,
+        context_digest: [u8; 32],
+    ) -> Result<(), ModelCapabilityError> {
+        if let Some(existing) = self.operations.get(&operation_id) {
+            return if existing.authority_epoch == authority_epoch
+                && existing.context_digest == context_digest
+            {
+                Ok(())
+            } else {
+                Err(ModelCapabilityError::IdentityConflict)
+            };
+        }
+        if authority_epoch != self.active_authority_epoch {
+            return Err(ModelCapabilityError::StaleAuthority);
+        }
+        let admission_event_sequence = self.append_event();
+        self.operations.insert(
+            operation_id,
+            ModelCapabilityOperation {
+                authority_epoch,
+                context_digest,
+                admission_event_sequence,
+                state: ModelCapabilityState::Admitted,
+                permit_issued: false,
+            },
+        );
+        Ok(())
+    }
+
+    fn verified_admission(
+        &self,
+        operation_id: OperationId,
+    ) -> Result<ModelAdmissionCapability, ModelCapabilityError> {
+        let operation = self
+            .operations
+            .get(&operation_id)
+            .ok_or(ModelCapabilityError::UnknownOperation)?;
+        if operation.state != ModelCapabilityState::Admitted {
+            return Err(ModelCapabilityError::StaleAdmission);
+        }
+        Ok(ModelAdmissionCapability {
+            operation_id,
+            authority_epoch: operation.authority_epoch,
+            context_digest: operation.context_digest,
+            admission_event_sequence: operation.admission_event_sequence,
+        })
+    }
+
+    fn mark_attempted(&mut self, operation_id: OperationId) -> Result<(), ModelCapabilityError> {
+        let operation = self
+            .operations
+            .get_mut(&operation_id)
+            .ok_or(ModelCapabilityError::UnknownOperation)?;
+        if operation.state != ModelCapabilityState::Admitted {
+            return Err(ModelCapabilityError::StaleAdmission);
+        }
+        operation.state = ModelCapabilityState::Attempted;
+        self.append_event();
+        Ok(())
+    }
+
+    fn append_unrelated_operation(
+        &mut self,
+        operation_id: OperationId,
+        context_digest: [u8; 32],
+    ) -> Result<(), ModelCapabilityError> {
+        self.admit(operation_id, self.active_authority_epoch, context_digest)
+    }
+
+    fn prepare(
+        &mut self,
+        capability: ModelAdmissionCapability,
+    ) -> Result<(), ModelCapabilityError> {
+        let operation = self
+            .operations
+            .get_mut(&capability.operation_id)
+            .ok_or(ModelCapabilityError::UnknownOperation)?;
+        if operation.state != ModelCapabilityState::Admitted
+            || operation.authority_epoch != capability.authority_epoch
+            || operation.context_digest != capability.context_digest
+            || operation.admission_event_sequence != capability.admission_event_sequence
+        {
+            return Err(ModelCapabilityError::StaleAdmission);
+        }
+        if capability.authority_epoch != self.active_authority_epoch {
+            return Err(ModelCapabilityError::StaleAuthority);
+        }
+        if operation.permit_issued {
+            return Err(ModelCapabilityError::DuplicatePermit);
+        }
+        operation.permit_issued = true;
+        Ok(())
+    }
+
+    fn revoke(&mut self, next_authority_epoch: u64) -> Result<(), ModelCapabilityError> {
+        if next_authority_epoch <= self.active_authority_epoch {
+            return Err(ModelCapabilityError::NonMonotonicAuthority);
+        }
+        self.active_authority_epoch = next_authority_epoch;
+        self.append_event();
+        Ok(())
+    }
+}
+
+#[test]
+fn capability_from_attempted_operation_is_stale() {
+    let id = OperationId(0xC001);
+    let mut journal = ModelCapabilityJournal::new(7);
+    journal.admit(id, 7, [0xA1; 32]).unwrap();
+    let capability = journal.verified_admission(id).unwrap();
+
+    journal.mark_attempted(id).unwrap();
+
+    assert_eq!(
+        journal.prepare(capability),
+        Err(ModelCapabilityError::StaleAdmission)
+    );
+}
+
+#[test]
+fn unrelated_wal_append_does_not_stale_an_admission_capability() {
+    let first = OperationId(0xC002);
+    let sibling = OperationId(0xC003);
+    let mut journal = ModelCapabilityJournal::new(7);
+    journal.admit(first, 7, [0xA2; 32]).unwrap();
+    let capability = journal.verified_admission(first).unwrap();
+
+    journal
+        .append_unrelated_operation(sibling, [0xA3; 32])
+        .unwrap();
+
+    assert!(journal.prepare(capability).is_ok());
+}
+
+#[test]
+fn two_capabilities_for_one_operation_still_produce_one_permit() {
+    let id = OperationId(0xC004);
+    let mut journal = ModelCapabilityJournal::new(7);
+    journal.admit(id, 7, [0xA4; 32]).unwrap();
+    let first = journal.verified_admission(id).unwrap();
+    let second = journal.verified_admission(id).unwrap();
+
+    assert!(journal.prepare(first).is_ok());
+    assert_eq!(
+        journal.prepare(second),
+        Err(ModelCapabilityError::DuplicatePermit)
+    );
+}
+
+#[test]
+fn authority_epoch_change_stales_an_unattempted_capability() {
+    let id = OperationId(0xC005);
+    let mut journal = ModelCapabilityJournal::new(7);
+    journal.admit(id, 7, [0xA5; 32]).unwrap();
+    let capability = journal.verified_admission(id).unwrap();
+
+    journal.revoke(8).unwrap();
+
+    assert_eq!(
+        journal.prepare(capability),
+        Err(ModelCapabilityError::StaleAuthority)
+    );
+}
