@@ -328,5 +328,34 @@
       "duplicate_effect_rate": 0
     },
     "comparison_rule": "Compare only matched effect boundaries and assurance tiers; model-only metrics are not production TQOT."
-  }
+  },
+  "tooling_recommendations": [
+    {
+      "tool": "custom_xenia_reference_model",
+      "role": "pure effect lifecycle semantics and stable replay artifacts",
+      "dependency": "test-only local code"
+    },
+    {
+      "tool": "loom",
+      "role": "bounded exhaustive concurrency primitives",
+      "dependency": "dev-only"
+    },
+    {
+      "tool": "shuttle",
+      "version": "0.9.10",
+      "role": "randomized concurrency schedules with deterministic replay",
+      "dependency": "dev-only; not a proof"
+    },
+    {
+      "tool": "turmoil",
+      "version": "0.7.2",
+      "role": "virtual hosts/time/TCP network and simulated filesystem exploration",
+      "dependency": "dev-only; real filesystem qualification remains separate"
+    },
+    {
+      "tool": "real_nemesis_tests",
+      "role": "actual process, filesystem, QUIC, VM restore and physical effect-owner failures",
+      "dependency": "separate native/Nix/CI lanes"
+    }
+  ]
 }
