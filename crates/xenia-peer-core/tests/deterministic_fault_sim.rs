@@ -1,0 +1,610 @@
+// Copyright (c) 2024-2026 Tristan Stoltz / Luminous Dynamics
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Deterministic, test-only reference model for the effect-evidence lifecycle.
+//!
+//! This is deliberately a small executable oracle, not a production WAL,
+//! transport, authorization engine, or proof of filesystem durability. It
+//! establishes replayable semantics that later adapters must match.
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct OperationId(u128);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Admitted,
+    Attempted,
+    InFlight,
+    NotCommitted,
+    Unknown,
+    TransportAccepted,
+    PeerReceived,
+    ApplicationObserved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnerOutcome {
+    Unknown,
+    TransportAccepted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WalRecord {
+    Admitted {
+        id: OperationId,
+        authority_epoch: u64,
+        context_digest: [u8; 32],
+    },
+    Attempted {
+        id: OperationId,
+    },
+    NotCommitted {
+        id: OperationId,
+    },
+    OwnerOutcome {
+        id: OperationId,
+        outcome: OwnerOutcome,
+    },
+    PeerReceived {
+        id: OperationId,
+    },
+    ApplicationObserved {
+        id: OperationId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SimEvent {
+    Admit {
+        id: OperationId,
+        authority_epoch: u64,
+        context_digest: [u8; 32],
+    },
+    Attempt {
+        id: OperationId,
+    },
+    BeginDispatch {
+        id: OperationId,
+    },
+    Revoke {
+        next_epoch: u64,
+    },
+    PartialWrite {
+        id: OperationId,
+    },
+    TransportAccepted {
+        id: OperationId,
+    },
+    PeerReceipt {
+        id: OperationId,
+    },
+    ApplicationObserved {
+        id: OperationId,
+    },
+    CrashRestart,
+    Retry {
+        id: OperationId,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SimError {
+    UnknownOperation,
+    OperationIdentityMismatch,
+    InvalidTransition,
+    StaleAuthorityEpoch,
+    NonMonotonicAuthorityEpoch,
+    UnknownCannotRetry,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Operation {
+    authority_epoch: u64,
+    context_digest: [u8; 32],
+    stage: Stage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OperationSummary {
+    stage: Option<Stage>,
+    effect_invocations: u32,
+    peer_received: bool,
+    application_observed: bool,
+    durable_record_count: usize,
+}
+
+struct Simulation {
+    active_authority_epoch: u64,
+    durable_wal: Vec<WalRecord>,
+    operations: BTreeMap<OperationId, Operation>,
+    // The invocation counter belongs to the external effect-owner oracle, not
+    // the simulated process. It therefore survives CrashRestart.
+    effect_invocations: BTreeMap<OperationId, u32>,
+}
+
+impl Simulation {
+    fn new(active_authority_epoch: u64) -> Self {
+        Self {
+            active_authority_epoch,
+            durable_wal: Vec::new(),
+            operations: BTreeMap::new(),
+            effect_invocations: BTreeMap::new(),
+        }
+    }
+
+    fn append(&mut self, record: WalRecord) -> Result<(), SimError> {
+        self.apply_record(&record)?;
+        self.durable_wal.push(record);
+        Ok(())
+    }
+
+    fn apply_record(&mut self, record: &WalRecord) -> Result<(), SimError> {
+        match *record {
+            WalRecord::Admitted {
+                id,
+                authority_epoch,
+                context_digest,
+            } => {
+                if self.operations.contains_key(&id) {
+                    return Err(SimError::OperationIdentityMismatch);
+                }
+                self.operations.insert(
+                    id,
+                    Operation {
+                        authority_epoch,
+                        context_digest,
+                        stage: Stage::Admitted,
+                    },
+                );
+            }
+            WalRecord::Attempted { id } => {
+                let operation = self
+                    .operations
+                    .get_mut(&id)
+                    .ok_or(SimError::UnknownOperation)?;
+                if operation.stage != Stage::Admitted {
+                    return Err(SimError::InvalidTransition);
+                }
+                operation.stage = Stage::Attempted;
+            }
+            WalRecord::NotCommitted { id } => {
+                let operation = self
+                    .operations
+                    .get_mut(&id)
+                    .ok_or(SimError::UnknownOperation)?;
+                if !matches!(operation.stage, Stage::Admitted | Stage::Attempted) {
+                    return Err(SimError::InvalidTransition);
+                }
+                operation.stage = Stage::NotCommitted;
+            }
+            WalRecord::OwnerOutcome { id, outcome } => {
+                let operation = self
+                    .operations
+                    .get_mut(&id)
+                    .ok_or(SimError::UnknownOperation)?;
+                if operation.stage != Stage::InFlight {
+                    return Err(SimError::InvalidTransition);
+                }
+                operation.stage = match outcome {
+                    OwnerOutcome::Unknown => Stage::Unknown,
+                    OwnerOutcome::TransportAccepted => Stage::TransportAccepted,
+                };
+            }
+            WalRecord::PeerReceived { id } => {
+                let operation = self
+                    .operations
+                    .get_mut(&id)
+                    .ok_or(SimError::UnknownOperation)?;
+                if operation.stage != Stage::TransportAccepted {
+                    return Err(SimError::InvalidTransition);
+                }
+                operation.stage = Stage::PeerReceived;
+            }
+            WalRecord::ApplicationObserved { id } => {
+                let operation = self
+                    .operations
+                    .get_mut(&id)
+                    .ok_or(SimError::UnknownOperation)?;
+                if operation.stage != Stage::PeerReceived {
+                    return Err(SimError::InvalidTransition);
+                }
+                operation.stage = Stage::ApplicationObserved;
+            }
+        }
+        Ok(())
+    }
+
+    fn admit(
+        &mut self,
+        id: OperationId,
+        authority_epoch: u64,
+        context_digest: [u8; 32],
+    ) -> Result<(), SimError> {
+        if let Some(existing) = self.operations.get(&id) {
+            return if existing.authority_epoch == authority_epoch
+                && existing.context_digest == context_digest
+            {
+                // Same ID + same full context is idempotent.
+                Ok(())
+            } else {
+                Err(SimError::OperationIdentityMismatch)
+            };
+        }
+        if authority_epoch != self.active_authority_epoch {
+            return Err(SimError::StaleAuthorityEpoch);
+        }
+        self.append(WalRecord::Admitted {
+            id,
+            authority_epoch,
+            context_digest,
+        })
+    }
+
+    fn attempt(&mut self, id: OperationId) -> Result<(), SimError> {
+        let operation = self
+            .operations
+            .get(&id)
+            .ok_or(SimError::UnknownOperation)?;
+        if operation.stage != Stage::Admitted {
+            return Err(SimError::InvalidTransition);
+        }
+        if operation.authority_epoch != self.active_authority_epoch {
+            self.append(WalRecord::NotCommitted { id })?;
+            return Err(SimError::StaleAuthorityEpoch);
+        }
+        self.append(WalRecord::Attempted { id })
+    }
+
+    fn begin_dispatch(&mut self, id: OperationId) -> Result<(), SimError> {
+        let operation = self
+            .operations
+            .get(&id)
+            .ok_or(SimError::UnknownOperation)?;
+        if operation.stage != Stage::Attempted {
+            return Err(SimError::InvalidTransition);
+        }
+        if operation.authority_epoch != self.active_authority_epoch {
+            // The durable Attempted marker may precede a revoke that wins the
+            // local dispatch-admission linearization point. Record no effect.
+            self.append(WalRecord::NotCommitted { id })?;
+            return Ok(());
+        }
+        self.operations
+            .get_mut(&id)
+            .expect("operation was just checked")
+            .stage = Stage::InFlight;
+        *self.effect_invocations.entry(id).or_insert(0) += 1;
+        Ok(())
+    }
+
+    fn partial_write(&mut self, id: OperationId) -> Result<(), SimError> {
+        self.append(WalRecord::OwnerOutcome {
+            id,
+            outcome: OwnerOutcome::Unknown,
+        })
+    }
+
+    fn transport_accepted(&mut self, id: OperationId) -> Result<(), SimError> {
+        self.append(WalRecord::OwnerOutcome {
+            id,
+            outcome: OwnerOutcome::TransportAccepted,
+        })
+    }
+
+    fn peer_receipt(&mut self, id: OperationId) -> Result<(), SimError> {
+        self.append(WalRecord::PeerReceived { id })
+    }
+
+    fn application_observed(&mut self, id: OperationId) -> Result<(), SimError> {
+        self.append(WalRecord::ApplicationObserved { id })
+    }
+
+    fn revoke(&mut self, next_epoch: u64) -> Result<(), SimError> {
+        if next_epoch <= self.active_authority_epoch {
+            return Err(SimError::NonMonotonicAuthorityEpoch);
+        }
+        self.active_authority_epoch = next_epoch;
+        Ok(())
+    }
+
+    fn crash_restart(&mut self) -> Result<(), SimError> {
+        let durable_wal = self.durable_wal.clone();
+        let external_effect_invocations = self.effect_invocations.clone();
+        let active_authority_epoch = self.active_authority_epoch;
+
+        let mut recovered = Self::new(active_authority_epoch);
+        recovered.effect_invocations = external_effect_invocations;
+        for record in &durable_wal {
+            recovered.apply_record(record)?;
+        }
+
+        // Any durable Attempted without a durable owner result is ambiguous.
+        // This includes a crash after Attempted sync but before begin_dispatch.
+        for operation in recovered.operations.values_mut() {
+            if operation.stage == Stage::Attempted {
+                operation.stage = Stage::Unknown;
+            }
+        }
+
+        recovered.durable_wal = durable_wal;
+        *self = recovered;
+        Ok(())
+    }
+
+    fn retry(&self, id: OperationId) -> Result<(), SimError> {
+        let operation = self
+            .operations
+            .get(&id)
+            .ok_or(SimError::UnknownOperation)?;
+        match operation.stage {
+            Stage::Unknown => Err(SimError::UnknownCannotRetry),
+            Stage::Admitted if operation.authority_epoch == self.active_authority_epoch => {
+                // Only the same not-yet-attempted identity can be resumed.
+                Ok(())
+            }
+            Stage::Admitted => Err(SimError::StaleAuthorityEpoch),
+            _ => Err(SimError::InvalidTransition),
+        }
+    }
+
+    fn summary(&self, id: OperationId) -> OperationSummary {
+        let operation = self.operations.get(&id);
+        let stage = operation.map(|value| value.stage);
+        OperationSummary {
+            stage,
+            effect_invocations: self.effect_invocations.get(&id).copied().unwrap_or(0),
+            peer_received: matches!(stage, Some(Stage::PeerReceived | Stage::ApplicationObserved)),
+            application_observed: stage == Some(Stage::ApplicationObserved),
+            durable_record_count: self
+                .durable_wal
+                .iter()
+                .filter(|record| record_id(record) == id)
+                .count(),
+        }
+    }
+
+    fn apply(&mut self, event: SimEvent) -> Result<(), SimError> {
+        match event {
+            SimEvent::Admit {
+                id,
+                authority_epoch,
+                context_digest,
+            } => self.admit(id, authority_epoch, context_digest),
+            SimEvent::Attempt { id } => self.attempt(id),
+            SimEvent::BeginDispatch { id } => self.begin_dispatch(id),
+            SimEvent::Revoke { next_epoch } => self.revoke(next_epoch),
+            SimEvent::PartialWrite { id } => self.partial_write(id),
+            SimEvent::TransportAccepted { id } => self.transport_accepted(id),
+            SimEvent::PeerReceipt { id } => self.peer_receipt(id),
+            SimEvent::ApplicationObserved { id } => self.application_observed(id),
+            SimEvent::CrashRestart => self.crash_restart(),
+            SimEvent::Retry { id } => self.retry(id),
+        }
+    }
+}
+
+fn record_id(record: &WalRecord) -> OperationId {
+    match *record {
+        WalRecord::Admitted { id, .. }
+        | WalRecord::Attempted { id }
+        | WalRecord::NotCommitted { id }
+        | WalRecord::OwnerOutcome { id, .. }
+        | WalRecord::PeerReceived { id }
+        | WalRecord::ApplicationObserved { id } => id,
+    }
+}
+
+#[derive(Default)]
+struct Scheduler {
+    events: BTreeMap<(u64, u64), SimEvent>,
+    next_order: u64,
+}
+
+impl Scheduler {
+    fn schedule(&mut self, tick: u64, event: SimEvent) {
+        let order = self.next_order;
+        self.next_order += 1;
+        let previous = self.events.insert((tick, order), event);
+        assert!(previous.is_none(), "scheduler key must be unique");
+    }
+
+    fn run(self, simulation: &mut Simulation) -> Vec<(u64, u64, SimEvent, Result<(), SimError>)> {
+        self.events
+            .into_iter()
+            .map(|((tick, order), event)| {
+                let result = simulation.apply(event.clone());
+                (tick, order, event, result)
+            })
+            .collect()
+    }
+}
+
+fn next_random(state: &mut u64) -> u64 {
+    // xorshift64*: deliberately tiny and stable; this is a schedule selector,
+    // not a cryptographic PRNG or a production randomness source.
+    let mut value = *state;
+    value ^= value >> 12;
+    value ^= value << 25;
+    value ^= value >> 27;
+    *state = value;
+    value.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SeededReport {
+    summary: OperationSummary,
+    trace: Vec<(u64, u64, SimEvent, Result<(), SimError>)>,
+}
+
+fn run_seeded_trace(seed: u64) -> SeededReport {
+    let id = OperationId(0x5845_4e49_4100_0000_0000_0000_0000_0001);
+    let mut random_state = seed ^ 0x9E37_79B9_7F4A_7C15;
+    if random_state == 0 {
+        random_state = 1;
+    }
+    let begin_wins = next_random(&mut random_state) & 1 == 0;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.schedule(
+        0,
+        SimEvent::Admit {
+            id,
+            authority_epoch: 1,
+            context_digest: [0xA5; 32],
+        },
+    );
+    scheduler.schedule(1, SimEvent::Attempt { id });
+
+    if begin_wins {
+        // begin_dispatch is the local linearization point and wins this order.
+        scheduler.schedule(2, SimEvent::BeginDispatch { id });
+        scheduler.schedule(2, SimEvent::Revoke { next_epoch: 2 });
+        scheduler.schedule(3, SimEvent::PartialWrite { id });
+        scheduler.schedule(4, SimEvent::CrashRestart);
+        scheduler.schedule(5, SimEvent::Retry { id });
+    } else {
+        // Revocation wins; no protected effect may be invoked.
+        scheduler.schedule(2, SimEvent::Revoke { next_epoch: 2 });
+        scheduler.schedule(2, SimEvent::BeginDispatch { id });
+        scheduler.schedule(3, SimEvent::CrashRestart);
+    }
+
+    let mut simulation = Simulation::new(1);
+    let trace = scheduler.run(&mut simulation);
+    SeededReport {
+        summary: simulation.summary(id),
+        trace,
+    }
+}
+
+#[test]
+fn admitted_and_attempted_crash_states_recover_differently() {
+    let id = OperationId(1);
+    let mut simulation = Simulation::new(7);
+
+    simulation.admit(id, 7, [1; 32]).unwrap();
+    simulation.crash_restart().unwrap();
+    assert_eq!(simulation.summary(id).stage, Some(Stage::Admitted));
+
+    simulation.attempt(id).unwrap();
+    simulation.crash_restart().unwrap();
+    assert_eq!(simulation.summary(id).stage, Some(Stage::Unknown));
+    assert_eq!(simulation.summary(id).effect_invocations, 0);
+}
+
+#[test]
+fn unknown_never_retries_and_does_not_duplicate_effects() {
+    let id = OperationId(2);
+    let mut simulation = Simulation::new(1);
+
+    simulation.admit(id, 1, [2; 32]).unwrap();
+    simulation.attempt(id).unwrap();
+    simulation.begin_dispatch(id).unwrap();
+    simulation.crash_restart().unwrap();
+
+    assert_eq!(simulation.summary(id).stage, Some(Stage::Unknown));
+    assert_eq!(simulation.retry(id), Err(SimError::UnknownCannotRetry));
+    assert_eq!(simulation.summary(id).effect_invocations, 1);
+}
+
+#[test]
+fn revoke_and_begin_dispatch_have_two_explicit_linearization_orders() {
+    let id = OperationId(3);
+
+    let mut begin_first = Simulation::new(1);
+    begin_first.admit(id, 1, [3; 32]).unwrap();
+    begin_first.attempt(id).unwrap();
+    begin_first.begin_dispatch(id).unwrap();
+    begin_first.revoke(2).unwrap();
+    // An operation admitted before revocation may still resolve afterward.
+    begin_first.partial_write(id).unwrap();
+    assert_eq!(begin_first.summary(id).effect_invocations, 1);
+    assert_eq!(begin_first.summary(id).stage, Some(Stage::Unknown));
+
+    let mut revoke_first = Simulation::new(1);
+    revoke_first.admit(id, 1, [3; 32]).unwrap();
+    revoke_first.attempt(id).unwrap();
+    revoke_first.revoke(2).unwrap();
+    revoke_first.begin_dispatch(id).unwrap();
+    assert_eq!(revoke_first.summary(id).effect_invocations, 0);
+    assert_eq!(revoke_first.summary(id).stage, Some(Stage::NotCommitted));
+}
+
+#[test]
+fn transport_acceptance_peer_receipt_and_application_observation_are_distinct() {
+    let id = OperationId(4);
+    let mut simulation = Simulation::new(1);
+
+    simulation.admit(id, 1, [4; 32]).unwrap();
+    simulation.attempt(id).unwrap();
+    simulation.begin_dispatch(id).unwrap();
+    simulation.transport_accepted(id).unwrap();
+
+    let accepted = simulation.summary(id);
+    assert_eq!(accepted.stage, Some(Stage::TransportAccepted));
+    assert!(!accepted.peer_received);
+    assert!(!accepted.application_observed);
+
+    simulation.peer_receipt(id).unwrap();
+    let received = simulation.summary(id);
+    assert_eq!(received.stage, Some(Stage::PeerReceived));
+    assert!(received.peer_received);
+    assert!(!received.application_observed);
+
+    simulation.application_observed(id).unwrap();
+    let observed = simulation.summary(id);
+    assert_eq!(observed.stage, Some(Stage::ApplicationObserved));
+    assert!(observed.peer_received);
+    assert!(observed.application_observed);
+}
+
+#[test]
+fn stable_operation_id_is_idempotent_only_for_the_same_context() {
+    let id = OperationId(5);
+    let mut simulation = Simulation::new(1);
+
+    simulation.admit(id, 1, [5; 32]).unwrap();
+    let before = simulation.summary(id).durable_record_count;
+    simulation.admit(id, 1, [5; 32]).unwrap();
+    assert_eq!(simulation.summary(id).durable_record_count, before);
+    assert_eq!(
+        simulation.admit(id, 1, [6; 32]),
+        Err(SimError::OperationIdentityMismatch)
+    );
+}
+
+#[test]
+fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
+    let mut saw_begin_first = false;
+    let mut saw_revoke_first = false;
+
+    for seed in 0..1_024 {
+        let first = run_seeded_trace(seed);
+        let replay = run_seeded_trace(seed);
+        assert_eq!(first, replay, "seed {seed} did not replay exactly");
+
+        match first.summary.stage {
+            Some(Stage::Unknown) => {
+                saw_begin_first = true;
+                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
+                assert!(
+                    first.trace.iter().any(|(_, _, event, result)| {
+                        matches!(event, SimEvent::Retry { .. })
+                            && *result == Err(SimError::UnknownCannotRetry)
+                    }),
+                    "seed {seed} failed to enforce the UNKNOWN retry barrier"
+                );
+            }
+            Some(Stage::NotCommitted) => {
+                saw_revoke_first = true;
+                assert_eq!(first.summary.effect_invocations, 0, "seed {seed}");
+            }
+            other => panic!("seed {seed} ended in unexpected state: {other:?}"),
+        }
+    }
+
+    assert!(saw_begin_first, "campaign did not cover begin-before-revoke");
+    assert!(saw_revoke_first, "campaign did not cover revoke-before-begin");
+}
