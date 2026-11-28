@@ -1276,6 +1276,102 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_wal_append_does_not_invalidate_admission_capability() {
+        use crate::operation_evidence::{OperationDirection, OperationId};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x45; 32];
+        let first_id = OperationId([0xD2; 16]);
+        let second_id = OperationId([0xD3; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 504).unwrap();
+        journal
+            .admit(
+                first_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0x83; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(first_id).unwrap();
+
+        // Advance the WAL head with a sibling operation. The first operation
+        // and its admission event are unchanged, so its capability stays live.
+        journal
+            .admit(
+                second_id,
+                2,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::WriteHostClipboard,
+                    OperationDirection::ViewerToHost,
+                ),
+                2,
+                [0x84; 32],
+            )
+            .unwrap();
+
+        let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&journal, capability)
+            .unwrap();
+        assert_eq!(permit.request.operation_id, first_id);
+        drop(permit);
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn separately_minted_capabilities_cannot_prepare_same_operation_twice() {
+        use crate::operation_evidence::{OperationDirection, OperationId};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x46; 32];
+        let operation_id = OperationId([0xD4; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 505).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0x85; 32],
+            )
+            .unwrap();
+
+        // The journal can mint a second capability for the same still-Admitted
+        // snapshot, but the gate's one-shot operation table must reject it.
+        let first = journal.verified_admission(operation_id).unwrap();
+        let second = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&journal, first)
+            .unwrap();
+        assert_eq!(
+            gate.prepare_after_verified_admission(&journal, second).err(),
+            Some(DispatchGateError::DuplicateOperation)
+        );
+        drop(permit);
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
     fn stale_admission_capability_is_rejected_after_wal_attempt() {
         use crate::operation_evidence::{OperationDirection, OperationId};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
