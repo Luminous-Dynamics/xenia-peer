@@ -261,7 +261,7 @@ pub enum DispatchReconciliationOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DispatchReconciliationReceipt {
     /// Reconciled operation identity.
-    pub operation_id: [u8; 16],
+    pub operation_id: OperationId,
     /// Original UNKNOWN evidence digest.
     pub original_unknown_digest: [u8; 32],
     /// Independently established outcome.
@@ -883,7 +883,7 @@ impl TransportDispatchGate {
     /// fail closed. This method does not verify the external receipt.
     pub fn reconcile_unknown(
         &self,
-        operation_id: [u8; 16],
+        operation_id: OperationId,
         outcome: DispatchReconciliationOutcome,
         receipt_digest: [u8; 32],
     ) -> Result<DispatchReconciliationReceipt, DispatchGateError> {
