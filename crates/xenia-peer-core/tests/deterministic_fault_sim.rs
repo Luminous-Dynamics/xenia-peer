@@ -97,6 +97,7 @@ enum SimError {
     StaleAuthorityEpoch,
     NonMonotonicAuthorityEpoch,
     UnknownCannotRetry,
+    CorruptJournal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -486,6 +487,242 @@ fn run_seeded_trace(seed: u64) -> SeededReport {
         summary: simulation.summary(id),
         trace,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyncFault {
+    None,
+    FailBeforeDurableCommit,
+    FailAfterDurableCommit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JournalError {
+    AppendFailed,
+    SyncFailed,
+}
+
+#[derive(Default)]
+struct FaultInjectableJournal {
+    durable: Vec<WalRecord>,
+    pending: Vec<WalRecord>,
+    torn_tail: bool,
+}
+
+impl FaultInjectableJournal {
+    fn append(
+        &mut self,
+        record: WalRecord,
+        fail_append: bool,
+    ) -> Result<(), JournalError> {
+        if fail_append {
+            return Err(JournalError::AppendFailed);
+        }
+        self.pending.push(record);
+        Ok(())
+    }
+
+    fn sync(&mut self, fault: SyncFault) -> Result<(), JournalError> {
+        match fault {
+            SyncFault::None => {
+                self.durable.append(&mut self.pending);
+                Ok(())
+            }
+            SyncFault::FailBeforeDurableCommit => Err(JournalError::SyncFailed),
+            SyncFault::FailAfterDurableCommit => {
+                self.durable.append(&mut self.pending);
+                Err(JournalError::SyncFailed)
+            }
+        }
+    }
+
+    fn append_and_sync(
+        &mut self,
+        record: WalRecord,
+        fail_append: bool,
+        sync_fault: SyncFault,
+    ) -> Result<(), JournalError> {
+        self.append(record, fail_append)?;
+        self.sync(sync_fault)
+    }
+
+    fn crash(&mut self) {
+        // Unsynced bytes are not assumed to survive a process/power failure.
+        self.pending.clear();
+    }
+
+    fn replay(&self, active_authority_epoch: u64) -> Result<Simulation, SimError> {
+        if self.torn_tail {
+            return Err(SimError::CorruptJournal);
+        }
+
+        let mut recovered = Simulation::new(active_authority_epoch);
+        for record in &self.durable {
+            recovered.apply_record(record)?;
+        }
+        for operation in recovered.operations.values_mut() {
+            if operation.stage == Stage::Attempted {
+                operation.stage = Stage::Unknown;
+            }
+        }
+        recovered.durable_wal = self.durable.clone();
+        Ok(recovered)
+    }
+
+    fn durable_attempt_then_invoke(
+        &mut self,
+        id: OperationId,
+        sync_fault: SyncFault,
+        effect_invocations: &mut BTreeMap<OperationId, u32>,
+    ) -> Result<(), JournalError> {
+        self.append(WalRecord::Attempted { id }, false)?;
+        // The external effect is never invoked unless the attempt marker's
+        // sync reports success. A sync error is fail-closed even if the bytes
+        // may in fact have reached stable storage.
+        self.sync(sync_fault)?;
+        *effect_invocations.entry(id).or_insert(0) += 1;
+        Ok(())
+    }
+}
+
+#[test]
+fn wal_append_failure_never_admits_or_invokes_an_effect() {
+    let id = OperationId(8);
+    let mut journal = FaultInjectableJournal::default();
+
+    assert_eq!(
+        journal.append_and_sync(
+            WalRecord::Admitted {
+                id,
+                authority_epoch: 1,
+                context_digest: [8; 32],
+            },
+            true,
+            SyncFault::None,
+        ),
+        Err(JournalError::AppendFailed)
+    );
+    journal.crash();
+
+    let recovered = journal.replay(1).unwrap();
+    assert_eq!(recovered.summary(id).stage, None);
+    assert_eq!(recovered.summary(id).effect_invocations, 0);
+}
+
+#[test]
+fn attempt_sync_failure_before_durable_commit_recovers_unattempted() {
+    let id = OperationId(9);
+    let mut journal = FaultInjectableJournal::default();
+    let mut effect_invocations = BTreeMap::new();
+
+    journal
+        .append_and_sync(
+            WalRecord::Admitted {
+                id,
+                authority_epoch: 1,
+                context_digest: [9; 32],
+            },
+            false,
+            SyncFault::None,
+        )
+        .unwrap();
+
+    assert_eq!(
+        journal.durable_attempt_then_invoke(
+            id,
+            SyncFault::FailBeforeDurableCommit,
+            &mut effect_invocations,
+        ),
+        Err(JournalError::SyncFailed)
+    );
+    assert_eq!(effect_invocations.get(&id), None);
+
+    journal.crash();
+    let recovered = journal.replay(1).unwrap();
+    assert_eq!(recovered.summary(id).stage, Some(Stage::Admitted));
+    assert_eq!(recovered.retry(id), Ok(()));
+}
+
+#[test]
+fn attempt_sync_error_after_durable_commit_is_conservative_unknown() {
+    let id = OperationId(10);
+    let mut journal = FaultInjectableJournal::default();
+    let mut effect_invocations = BTreeMap::new();
+
+    journal
+        .append_and_sync(
+            WalRecord::Admitted {
+                id,
+                authority_epoch: 1,
+                context_digest: [10; 32],
+            },
+            false,
+            SyncFault::None,
+        )
+        .unwrap();
+
+    assert_eq!(
+        journal.durable_attempt_then_invoke(
+            id,
+            SyncFault::FailAfterDurableCommit,
+            &mut effect_invocations,
+        ),
+        Err(JournalError::SyncFailed)
+    );
+    assert_eq!(effect_invocations.get(&id), None);
+
+    journal.crash();
+    let recovered = journal.replay(1).unwrap();
+    assert_eq!(recovered.summary(id).stage, Some(Stage::Unknown));
+    assert_eq!(recovered.retry(id), Err(SimError::UnknownCannotRetry));
+}
+
+#[test]
+fn successful_attempt_sync_is_the_only_path_to_effect_invocation() {
+    let id = OperationId(11);
+    let mut journal = FaultInjectableJournal::default();
+    let mut effect_invocations = BTreeMap::new();
+
+    journal
+        .append_and_sync(
+            WalRecord::Admitted {
+                id,
+                authority_epoch: 1,
+                context_digest: [11; 32],
+            },
+            false,
+            SyncFault::None,
+        )
+        .unwrap();
+    journal
+        .durable_attempt_then_invoke(id, SyncFault::None, &mut effect_invocations)
+        .unwrap();
+
+    assert_eq!(effect_invocations.get(&id), Some(&1));
+    journal.crash();
+    let recovered = journal.replay(1).unwrap();
+    assert_eq!(recovered.summary(id).stage, Some(Stage::Unknown));
+    assert_eq!(recovered.retry(id), Err(SimError::UnknownCannotRetry));
+}
+
+#[test]
+fn torn_or_corrupt_journal_tail_fails_closed_during_replay() {
+    let id = OperationId(12);
+    let mut journal = FaultInjectableJournal::default();
+    journal
+        .append_and_sync(
+            WalRecord::Admitted {
+                id,
+                authority_epoch: 1,
+                context_digest: [12; 32],
+            },
+            false,
+            SyncFault::None,
+        )
+        .unwrap();
+    journal.torn_tail = true;
+
+    assert_eq!(journal.replay(1).err(), Some(SimError::CorruptJournal));
 }
 
 #[test]
