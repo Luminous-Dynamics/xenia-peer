@@ -239,10 +239,17 @@ impl A3EffectOwnerPermit {
 
 /// Effect-owner adapter boundary for A3 operations.
 ///
-/// Implementations receive the permit by value, should use the canonical
-/// OperationId as their durable idempotency key, and must return an
-/// owner-issued receipt. A transport acknowledgement or this trait's local
-/// return is not automatically an independent application-observation proof.
+/// Implementations receive the permit by value, MUST use the canonical
+/// OperationId as their durable idempotency key, and MUST return an
+/// owner-issued receipt. Critically, the adapter MUST compare the permit's
+/// exact authority epoch with the current authority/revocation state at the
+/// owner's local linearization point and serialize that check with the
+/// protected commit API. A separate preflight epoch check is insufficient:
+/// revocation may win between preflight and commit. This witness capability
+/// proves Attempted-prefix continuity; it is not a revocation lock.
+///
+/// A transport acknowledgement or this trait's local return is not
+/// automatically an independent application-observation proof.
 pub trait A3EffectOwner {
     /// Owner-issued payload-free receipt type.
     type Receipt;
