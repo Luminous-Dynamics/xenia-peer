@@ -270,6 +270,39 @@
         "revocation_wins_means_zero_effect_calls",
         "witness_anchor_is_not_a_revocation_lock"
       ]
+    },
+    {
+      "id": "JHA-035",
+      "name": "unknown-age-contributes-through-cutoff-until-verified-reconciliation",
+      "expected": "CensoredUnknownRetainedInDebt",
+      "assert": [
+        "unknown_start_is_first_durable_unknown",
+        "unresolved_operation_age_runs_to_cutoff",
+        "operation_remains_in_admission_cohort",
+        "no_timeout_terminalization"
+      ]
+    },
+    {
+      "id": "JHA-036",
+      "name": "risk-weighted-ambiguity-debt-uses-frozen-policy-manifest",
+      "expected": "ReproducibleRiskWeightedDebt",
+      "assert": [
+        "risk_weight_manifest_hash_fixed_before_run",
+        "same_inputs_produce_same_debt",
+        "per_tier_unweighted_age_also_reported",
+        "midrun_weight_change_rejected"
+      ]
+    },
+    {
+      "id": "JHA-037",
+      "name": "evidence-complete-tqot-rejects-transport-only-and-false-terminal-outcomes",
+      "expected": "NoFalseEvidenceCompleteCredit",
+      "assert": [
+        "transport_acceptance_not_terminal_proof",
+        "owner_error_without_no_commit_proof_remains_unknown",
+        "only_policy_required_verified_terminal_counts",
+        "all_admitted_operations_remain_in_cohort_denominator"
+      ]
     }
   ],
   "benchmarks": {
