@@ -856,7 +856,13 @@ mod tests {
         // Rekey only the receiver's control lane and then leave the session
         // idle. No incoming frame arrives to trigger open_frame()'s existing
         // lazy tick path.
-        receiver.control.install_key([0x22; 32]);
+        receiver.install_rekey_keys(&RekeyEpochKeys {
+            aead: [0x22; 32],
+            control: [0x22; 32],
+            video: [0x23; 32],
+            audio: [0x24; 32],
+            telemetry: [0x25; 32],
+        });
         std::thread::sleep(grace + Duration::from_millis(15));
 
         assert!(
