@@ -283,5 +283,25 @@
     "end-to-end Xenia integration",
     "actual filesystem or block-device atomicity guarantees",
     "power-loss persistence semantics of any production filesystem"
-  ]
+  ],
+  "future_production_metrics": {
+    "tier_qualified_outcome_throughput": "operations reaching the evidence-complete terminal outcome required by the operation assurance tier per wall-clock second",
+    "report_alongside": [
+      "raw_transport_throughput",
+      "false_success_rate",
+      "duplicate_effect_rate",
+      "unknown_fraction",
+      "unknown_age_p50_p95_p99",
+      "reconciliation_latency_p95_p99",
+      "evidence_bytes_per_operation",
+      "cpu_per_qualified_outcome",
+      "fsync_and_checkpoint_latency",
+      "user_visible_latency_overhead"
+    ],
+    "targets": {
+      "false_success_rate": 0,
+      "duplicate_effect_rate": 0
+    },
+    "comparison_rule": "Compare only matched effect boundaries and assurance tiers; model-only metrics are not production TQOT."
+  }
 }
