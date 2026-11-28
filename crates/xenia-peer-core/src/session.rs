@@ -136,6 +136,10 @@ impl LaneSession {
     }
 
     /// Advance previous-key grace expiry on every lane.
+    ///
+    /// The public seal/open wrappers also call this lazily before using a
+    /// lane, so idle sessions do not retain expired previous keys indefinitely
+    /// merely because no video frame arrived during the grace interval.
     pub fn tick(&mut self) {
         self.control.tick();
         self.video.tick();
@@ -510,7 +514,9 @@ impl Session {
 
     /// Borrow the underlying wire session for advanced callers who
     /// need the raw `seal` / `open` surface (custom payload types,
-    /// rekey, tick, etc.).
+    /// rekey, tick, etc.). Call `tick()` before raw seal/open operations
+    /// when previous-key grace expiry must be enforced; the higher-level
+    /// `Session` wrappers do this automatically.
     pub fn wire(&mut self) -> &mut WireSession {
         &mut self.wire
     }
@@ -678,6 +684,21 @@ mod tests {
         [0x42; 32]
     }
 
+    fn session_with_grace(
+        role: SessionRole,
+        source_id: [u8; 8],
+        epoch: u8,
+        grace: Duration,
+    ) -> Session {
+        Session {
+            role,
+            wire: WireSession::with_source_id(source_id, epoch).with_rekey_grace(grace),
+            next_frame_id: 0,
+            next_input_seq: 0,
+            last_frame_sent_ms: 0,
+        }
+    }
+
     fn paired() -> (Session, Session) {
         let mut host = Session::with_fixture(SessionRole::Host, [0x11; 8], 0xAB);
         let mut viewer = Session::with_fixture(SessionRole::Viewer, [0x11; 8], 0xAB);
@@ -721,6 +742,29 @@ mod tests {
         let opened = host.open_input(&sealed).unwrap();
         assert_eq!(opened.payload, payload);
         assert_eq!(opened.sequence, 0);
+    }
+
+    #[test]
+    fn single_session_input_open_expires_previous_key_after_idle_grace() {
+        let grace = Duration::from_millis(10);
+        let source_id = [0xB2; 8];
+        let epoch = 0x38;
+        let mut sender = session_with_grace(SessionRole::Viewer, source_id, epoch, grace);
+        let mut receiver = session_with_grace(SessionRole::Host, source_id, epoch, grace);
+
+        sender.install_key([0x31; 32]);
+        receiver.install_key([0x31; 32]);
+        let old_generation_envelope = sender
+            .seal_input_event(b"old-generation-input".to_vec())
+            .unwrap();
+
+        receiver.install_key([0x32; 32]);
+        std::thread::sleep(grace + Duration::from_millis(15));
+
+        assert!(
+            receiver.open_input(&old_generation_envelope).is_err(),
+            "Session::open_input must expire previous keys without frame traffic"
+        );
     }
 
     #[test]
