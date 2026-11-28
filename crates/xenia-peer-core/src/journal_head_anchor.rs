@@ -23,6 +23,9 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::sync::{Arc, Mutex};
 
+use crate::operation_evidence::{
+    OperationEventKind, OperationId, OperationSnapshot, OperationState,
+};
 use crate::operation_evidence_wal::{
     DurableOperationEvidenceJournal, DurableOperationJournalError,
     DurableOperationJournalHead,
@@ -123,6 +126,16 @@ pub enum JournalHeadAnchorError {
     OperationSequenceRegression,
     /// The witness generation counter is exhausted.
     GenerationExhausted,
+    /// The requested operation has not reached a durable Attempted state.
+    OperationNotAttempted {
+        /// Canonical operation identity.
+        operation_id: OperationId,
+    },
+    /// The anchored Attempted capability no longer matches the live journal.
+    AttemptedCapabilityStale {
+        /// Canonical operation identity.
+        operation_id: OperationId,
+    },
 }
 
 impl From<DurableOperationJournalError> for JournalHeadAnchorError {
@@ -134,6 +147,59 @@ impl From<DurableOperationJournalError> for JournalHeadAnchorError {
 impl From<JournalHeadWitnessError> for JournalHeadAnchorError {
     fn from(error: JournalHeadWitnessError) -> Self {
         Self::Witness(error)
+    }
+}
+
+/// Opaque proof that a complete local WAL head was accepted by the
+/// configured independent witness. This is a local capability value, not a
+/// signed wire receipt; trust depends on the supplied JournalHeadWitness
+/// implementation living in a genuinely separate security/failure domain.
+#[derive(Debug)]
+pub struct VerifiedJournalHeadAnchor {
+    checkpoint: JournalHeadCheckpoint,
+}
+
+impl VerifiedJournalHeadAnchor {
+    /// The exact checkpoint accepted by the independent witness.
+    pub fn checkpoint(&self) -> JournalHeadCheckpoint {
+        self.checkpoint
+    }
+}
+
+/// Opaque, one-shot permission to cross an A3 effect-owner boundary.
+///
+/// It is minted only after the WAL contains a durable EffectAttempted event
+/// and the independent witness has CAS-committed a head that includes it.
+/// This proves the Attempted record is rollback-anchored; it does NOT prove
+/// that the external effect has happened or committed.
+#[derive(Debug)]
+pub struct VerifiedAttemptedOperation {
+    snapshot: OperationSnapshot,
+    attempt_event_sequence: u64,
+    attempt_event_hash: [u8; 32],
+    attempt_evidence_digest: [u8; 32],
+    checkpoint: JournalHeadCheckpoint,
+}
+
+impl VerifiedAttemptedOperation {
+    /// Exact canonical operation snapshot authorized by this capability.
+    pub fn snapshot(&self) -> OperationSnapshot {
+        self.snapshot
+    }
+
+    /// The exact Attempted event sequence and hash included by the checkpoint.
+    pub fn attempt_event(&self) -> (u64, [u8; 32]) {
+        (self.attempt_event_sequence, self.attempt_event_hash)
+    }
+
+    /// Digest of the payload-free Attempted-stage evidence.
+    pub fn attempt_evidence_digest(&self) -> [u8; 32] {
+        self.attempt_evidence_digest
+    }
+
+    /// The independent checkpoint whose prefix includes the Attempted event.
+    pub fn checkpoint(&self) -> JournalHeadCheckpoint {
+        self.checkpoint
     }
 }
 
@@ -206,6 +272,165 @@ pub fn verify_journal_head<W: JournalHeadWitness>(
             ))
         }
     }
+}
+
+/// Verify a recovered journal head and return an opaque capability for
+/// constructing the one production gate associated with this journal open.
+///
+/// A missing witness may initialize only an empty genesis WAL. A valid local
+/// suffix that is not yet checkpointed is rejected.
+pub fn verify_journal_head_capability<W: JournalHeadWitness>(
+    journal: &DurableOperationEvidenceJournal,
+    witness: &W,
+) -> Result<VerifiedJournalHeadAnchor, JournalHeadAnchorError> {
+    let (_, checkpoint) = verify_journal_head(journal, witness)?;
+    if checkpoint.head != journal.head_candidate() {
+        return Err(JournalHeadAnchorError::UnanchoredSuffix {
+            anchored_sequence: checkpoint.head.journal_sequence,
+            recovered_sequence: journal.head_candidate().journal_sequence,
+        });
+    }
+    Ok(VerifiedJournalHeadAnchor { checkpoint })
+}
+
+/// Append the current WAL head containing one exact Attempted event to the
+/// independent witness using monotonic CAS, then mint a one-shot capability for
+/// the effect-owner boundary. The caller must durably sync `mark_attempted()`
+/// before invoking this function.
+///
+/// Unlike `advance_checkpoint_after_external_verification`, this operation
+/// does not claim an owner receipt exists: it anchors only the fact that the
+/// local Attempted record is now part of the independently accepted journal
+/// prefix. The external effect still has to return a separate owner receipt.
+pub fn anchor_attempted_operation<W: JournalHeadWitness>(
+    journal: &mut DurableOperationEvidenceJournal,
+    witness: &W,
+    expected_generation: u64,
+    operation_id: OperationId,
+) -> Result<VerifiedAttemptedOperation, JournalHeadAnchorError> {
+    if !journal.verify_operation_chain() {
+        return Err(JournalHeadAnchorError::Journal(
+            DurableOperationJournalError::ReplayDivergence,
+        ));
+    }
+    if journal.anchored_attempt_capability_reserved(operation_id) {
+        return Err(JournalHeadAnchorError::Journal(
+            DurableOperationJournalError::AttemptedCapabilityConsumed,
+        ));
+    }
+
+    let snapshot = journal.snapshot(operation_id)?;
+    if snapshot.state != OperationState::Attempted {
+        return Err(JournalHeadAnchorError::OperationNotAttempted { operation_id });
+    }
+    let attempt_event = journal
+        .events()
+        .iter()
+        .rev()
+        .find(|event| {
+            event.operation_id == operation_id && event.kind == OperationEventKind::EffectAttempted
+        })
+        .ok_or(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id })?;
+    if attempt_event.operation_sequence != snapshot.operation_sequence
+        || attempt_event.context_digest != snapshot.context.digest()
+    {
+        return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
+    }
+
+    let candidate = journal.head_candidate();
+    let previous = witness
+        .load(candidate.session_fingerprint)?
+        .ok_or(JournalHeadAnchorError::MissingCheckpointForNonemptyJournal {
+            recovered_sequence: candidate.journal_sequence,
+        })?;
+    if previous.generation != expected_generation {
+        return Err(JournalHeadAnchorError::Witness(
+            JournalHeadWitnessError::CompareAndSwapConflict,
+        ));
+    }
+    journal.verify_anchor_prefix(&previous.head)?;
+    if candidate.journal_sequence <= previous.head.journal_sequence {
+        return Err(JournalHeadAnchorError::UnanchoredSuffix {
+            anchored_sequence: previous.head.journal_sequence,
+            recovered_sequence: candidate.journal_sequence,
+        });
+    }
+    match (
+        previous.head.last_operation_sequence,
+        candidate.last_operation_sequence,
+    ) {
+        (Some(old), Some(new)) if new < old => {
+            return Err(JournalHeadAnchorError::OperationSequenceRegression);
+        }
+        (Some(_), None) => {
+            return Err(JournalHeadAnchorError::OperationSequenceRegression);
+        }
+        _ => {}
+    }
+
+    let generation = previous
+        .generation
+        .checked_add(1)
+        .ok_or(JournalHeadAnchorError::GenerationExhausted)?;
+    let next = JournalHeadCheckpoint {
+        generation,
+        head: candidate,
+    };
+    let anchored = witness.compare_and_swap(
+        candidate.session_fingerprint,
+        Some(previous.generation),
+        next,
+    )?;
+    if anchored != next {
+        return Err(JournalHeadAnchorError::Witness(
+            JournalHeadWitnessError::InvalidCheckpoint,
+        ));
+    }
+
+    journal.reserve_anchored_attempt_capability(operation_id)?;
+    Ok(VerifiedAttemptedOperation {
+        snapshot,
+        attempt_event_sequence: attempt_event.event_sequence,
+        attempt_event_hash: attempt_event.event_hash,
+        attempt_evidence_digest: attempt_event.evidence_digest,
+        checkpoint: anchored,
+    })
+}
+
+/// Revalidate an A3 capability immediately before the effect-owner gate
+/// consumes it. Later unrelated WAL appends are accepted only if they extend
+/// the exact witness-anchored prefix. The target operation must still be in
+/// Attempted state and the original Attempted event must be unchanged.
+pub fn validate_attempted_operation(
+    journal: &DurableOperationEvidenceJournal,
+    capability: &VerifiedAttemptedOperation,
+) -> Result<(), JournalHeadAnchorError> {
+    let operation_id = capability.snapshot.operation_id;
+    if !journal.verify_operation_chain()
+        || !journal.anchored_attempt_capability_reserved(operation_id)
+    {
+        return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
+    }
+    journal.verify_anchor_prefix(&capability.checkpoint.head)?;
+    let current = journal.snapshot(operation_id)?;
+    if current != capability.snapshot || current.state != OperationState::Attempted {
+        return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
+    }
+    let attempt_event = journal
+        .events()
+        .iter()
+        .find(|event| {
+            event.operation_id == operation_id && event.kind == OperationEventKind::EffectAttempted
+        })
+        .ok_or(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id })?;
+    if attempt_event.event_sequence != capability.attempt_event_sequence
+        || attempt_event.event_hash != capability.attempt_event_hash
+        || attempt_event.evidence_digest != capability.attempt_evidence_digest
+        || attempt_event.context_digest != current.context.digest()
+    {
+        return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
+    }
+    Ok(())
 }
 
 /// Advance the independent witness after the caller has separately verified
