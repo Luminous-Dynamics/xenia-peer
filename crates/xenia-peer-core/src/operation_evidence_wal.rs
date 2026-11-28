@@ -1582,6 +1582,32 @@ mod tests {
     }
 
     #[test]
+    fn recovery_projection_is_issued_once_per_open_journal() {
+        let directory = temp_dir();
+        let path = directory.join("projection.wal");
+        let session = [0x5A; 32];
+        {
+            let mut journal =
+                DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
+            let _projection = journal.verified_projection().unwrap();
+            assert!(matches!(
+                journal.verified_projection(),
+                Err(DurableOperationJournalError::RecoveryProjectionAlreadyIssued)
+            ));
+        }
+
+        // A fresh process/open replays the durable journal and may construct
+        // exactly one new gate projection for its new in-memory gate owner.
+        {
+            let mut journal =
+                DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
+            let projection = journal.verified_projection().unwrap();
+            assert!(projection.snapshots().is_empty());
+        }
+        cleanup(&path);
+    }
+
+    #[test]
     fn write_ahead_transitions_survive_restart() {
         let dir = temp_dir();
         let path = dir.join("session.wal");
