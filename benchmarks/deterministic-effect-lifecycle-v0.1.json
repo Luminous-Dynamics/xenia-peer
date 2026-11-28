@@ -36,40 +36,166 @@
     ]
   },
   "scenarios": [
-    {"id":"DFX-001","name":"crash-after-admission-before-attempt","expected":"RecoveredUnattempted","assert":["same_operation_identity_retained","no_effect_invocation"]},
-    {"id":"DFX-002","name":"crash-after-attempt-before-owner-result","expected":"Unknown","assert":["no_automatic_retry","no_new_operation_identity"]},
-    {"id":"DFX-003","name":"unknown-retry-attempt","expected":"Rejected","assert":["effect_invocation_count_unchanged"]},
-    {"id":"DFX-004","name":"revoke-before-begin-dispatch","expected":"NotCommitted","assert":["effect_invocation_count_zero"]},
-    {"id":"DFX-005","name":"begin-dispatch-before-revoke","expected":"InFlightMayResolveAfterRevoke","assert":["single_effect_invocation","no_false_not_committed"]},
-    {"id":"DFX-006","name":"partial-write-after-revoke-of-prior-inflight","expected":"Unknown","assert":["unknown_barrier_preserved"]},
-    {"id":"DFX-007","name":"transport-accepted-without-peer-receipt","expected":"TransportAccepted","assert":["peer_received_false","application_observed_false"]},
-    {"id":"DFX-008","name":"peer-receipt-without-application-observation","expected":"PeerReceived","assert":["application_observed_false"]},
-    {"id":"DFX-009","name":"same-id-same-context-admission","expected":"Idempotent","assert":["no_second_wal_admission_record"]},
-    {"id":"DFX-010","name":"same-id-different-context-admission","expected":"FailClosed","assert":["identity_mismatch_rejected"]},
-    {"id":"DFX-011","name":"same-seed-replay","expected":"ByteEquivalentTrace","assert":["same_events","same_results","same_final_state"]},
-    {"id":"DFX-012","name":"seeded-revoke-begin-schedule-campaign","expected":"BothLinearizationOrdersCovered","assert":["begin_first_invokes_once","revoke_first_invokes_zero"]}
+    {
+      "id": "DFX-001",
+      "name": "crash-after-admission-before-attempt",
+      "expected": "RecoveredUnattempted",
+      "assert": [
+        "same_operation_identity_retained",
+        "no_effect_invocation"
+      ]
+    },
+    {
+      "id": "DFX-002",
+      "name": "crash-after-attempt-before-owner-result",
+      "expected": "Unknown",
+      "assert": [
+        "no_automatic_retry",
+        "no_new_operation_identity"
+      ]
+    },
+    {
+      "id": "DFX-003",
+      "name": "unknown-retry-attempt",
+      "expected": "Rejected",
+      "assert": [
+        "effect_invocation_count_unchanged"
+      ]
+    },
+    {
+      "id": "DFX-004",
+      "name": "revoke-before-begin-dispatch",
+      "expected": "NotCommitted",
+      "assert": [
+        "effect_invocation_count_zero"
+      ]
+    },
+    {
+      "id": "DFX-005",
+      "name": "begin-dispatch-before-revoke",
+      "expected": "InFlightMayResolveAfterRevoke",
+      "assert": [
+        "single_effect_invocation",
+        "no_false_not_committed"
+      ]
+    },
+    {
+      "id": "DFX-006",
+      "name": "partial-write-after-revoke-of-prior-inflight",
+      "expected": "Unknown",
+      "assert": [
+        "unknown_barrier_preserved"
+      ]
+    },
+    {
+      "id": "DFX-007",
+      "name": "transport-accepted-without-peer-receipt",
+      "expected": "TransportAccepted",
+      "assert": [
+        "peer_received_false",
+        "application_observed_false"
+      ]
+    },
+    {
+      "id": "DFX-008",
+      "name": "peer-receipt-without-application-observation",
+      "expected": "PeerReceived",
+      "assert": [
+        "application_observed_false"
+      ]
+    },
+    {
+      "id": "DFX-009",
+      "name": "same-id-same-context-admission",
+      "expected": "Idempotent",
+      "assert": [
+        "no_second_wal_admission_record"
+      ]
+    },
+    {
+      "id": "DFX-010",
+      "name": "same-id-different-context-admission",
+      "expected": "FailClosed",
+      "assert": [
+        "identity_mismatch_rejected"
+      ]
+    },
+    {
+      "id": "DFX-011",
+      "name": "same-seed-replay",
+      "expected": "ByteEquivalentTrace",
+      "assert": [
+        "same_events",
+        "same_results",
+        "same_final_state"
+      ]
+    },
+    {
+      "id": "DFX-012",
+      "name": "seeded-revoke-begin-schedule-campaign",
+      "expected": "BothLinearizationOrdersCovered",
+      "assert": [
+        "begin_first_invokes_once",
+        "revoke_first_invokes_zero"
+      ]
+    },
+    {
+      "id": "DFX-013",
+      "name": "crash-after-durable-owner-acceptance-before-peer-receipt",
+      "expected": "TransportAccepted",
+      "assert": [
+        "owner-outcome-replayed",
+        "peer_receipt_not_inferred"
+      ]
+    },
+    {
+      "id": "DFX-014",
+      "name": "crash-after-peer-receipt-before-application-observation",
+      "expected": "PeerReceived",
+      "assert": [
+        "peer_receipt_replayed",
+        "application_observation_not_inferred"
+      ]
+    },
+    {
+      "id": "DFX-015",
+      "name": "crash-after-application-observation",
+      "expected": "ApplicationObserved",
+      "assert": [
+        "terminal_observation_replayed"
+      ]
+    }
   ],
   "campaign": {
-    "ordinary_ci": {"seed_count":1024,"replays_per_seed":2,"maximum_events_per_schedule":6,"required":true},
-    "nightly_extension": {"seed_count":100000,"status":"planned_not_implemented","required":false}
+    "ordinary_ci": {
+      "seed_count": 1024,
+      "replays_per_seed": 2,
+      "maximum_events_per_schedule": 9,
+      "required": true
+    },
+    "nightly_extension": {
+      "seed_count": 100000,
+      "status": "planned_not_implemented",
+      "required": false
+    }
   },
   "correctness_invariants": {
-    "effect_invocations_per_operation_id_at_most_one":1,
-    "unknown_automatic_retries":0,
-    "stale_authority_dispatches_after_revoke_wins":0,
-    "same_id_different_context_acceptances":0,
-    "transport_acceptance_implies_peer_receipt":false,
-    "peer_receipt_implies_application_observation":false,
-    "seeded_trace_replay_mismatches":0
+    "effect_invocations_per_operation_id_at_most_one": 1,
+    "unknown_automatic_retries": 0,
+    "stale_authority_dispatches_after_revoke_wins": 0,
+    "same_id_different_context_acceptances": 0,
+    "transport_acceptance_implies_peer_receipt": false,
+    "peer_receipt_implies_application_observation": false,
+    "seeded_trace_replay_mismatches": 0
   },
   "mutation_controls": {
-    "retry_unknown":"planned_not_implemented",
-    "allow_stale_epoch_begin":"planned_not_implemented",
-    "alias_same_id_different_context":"planned_not_implemented",
-    "treat_transport_acceptance_as_peer_receipt":"planned_not_implemented",
-    "drop_durable_attempt_marker":"planned_not_implemented",
-    "drop_wal_suffix":"planned_not_implemented",
-    "accept_stale_witness_generation":"planned_not_implemented"
+    "retry_unknown": "planned_not_implemented",
+    "allow_stale_epoch_begin": "planned_not_implemented",
+    "alias_same_id_different_context": "planned_not_implemented",
+    "treat_transport_acceptance_as_peer_receipt": "planned_not_implemented",
+    "drop_durable_attempt_marker": "planned_not_implemented",
+    "drop_wal_suffix": "planned_not_implemented",
+    "accept_stale_witness_generation": "planned_not_implemented"
   },
   "metrics": [
     "seed_schedules_executed",
@@ -79,10 +205,10 @@
     "model_runtime_cpu_time"
   ],
   "measurement_policy": {
-    "status_until_executed":"preregistered_unmeasured",
-    "production_latency_comparison":"forbidden_for_model_only_results",
-    "synthetic_and_physical_results":"reported_separately",
-    "raw_seed_and_trace_artifacts":"required_for_any_counterexample"
+    "status_until_executed": "preregistered_unmeasured",
+    "production_latency_comparison": "forbidden_for_model_only_results",
+    "synthetic_and_physical_results": "reported_separately",
+    "raw_seed_and_trace_artifacts": "required_for_any_counterexample"
   },
   "integration_prerequisites": [
     "xenia-peer#556: unify canonical operation identity across WAL and dispatch",
