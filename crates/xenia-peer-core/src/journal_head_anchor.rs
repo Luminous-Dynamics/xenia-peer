@@ -323,19 +323,27 @@ pub fn anchor_attempted_operation<W: JournalHeadWitness>(
     if snapshot.state != OperationState::Attempted {
         return Err(JournalHeadAnchorError::OperationNotAttempted { operation_id });
     }
-    let attempt_event = journal
-        .events()
-        .iter()
-        .rev()
-        .find(|event| {
-            event.operation_id == operation_id && event.kind == OperationEventKind::EffectAttempted
-        })
-        .ok_or(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id })?;
-    if attempt_event.operation_sequence != snapshot.operation_sequence
-        || attempt_event.context_digest != snapshot.context.digest()
-    {
-        return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
-    }
+    let (
+        attempt_event_sequence,
+        attempt_event_hash,
+        attempt_evidence_digest,
+    ) = {
+        let event = journal
+            .events()
+            .iter()
+            .rev()
+            .find(|event| {
+                event.operation_id == operation_id
+                    && event.kind == OperationEventKind::EffectAttempted
+            })
+            .ok_or(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id })?;
+        if event.operation_sequence != snapshot.operation_sequence
+            || event.context_digest != snapshot.context.digest()
+        {
+            return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
+        }
+        (event.event_sequence, event.event_hash, event.evidence_digest)
+    };
 
     let candidate = journal.head_candidate();
     let previous = witness
@@ -390,9 +398,9 @@ pub fn anchor_attempted_operation<W: JournalHeadWitness>(
     journal.reserve_anchored_attempt_capability(operation_id)?;
     Ok(VerifiedAttemptedOperation {
         snapshot,
-        attempt_event_sequence: attempt_event.event_sequence,
-        attempt_event_hash: attempt_event.event_hash,
-        attempt_evidence_digest: attempt_event.evidence_digest,
+        attempt_event_sequence,
+        attempt_event_hash,
+        attempt_evidence_digest,
         checkpoint: anchored,
     })
 }
