@@ -39,7 +39,8 @@ use crate::operation_evidence::{
     OperationState as EvidenceState,
 };
 use crate::operation_evidence_wal::{
-    VerifiedAdmittedOperation, VerifiedOperationJournalProjection,
+    DurableOperationEvidenceJournal, VerifiedAdmittedOperation,
+    VerifiedOperationJournalProjection,
 };
 
 /// Maximum number of prepared/in-flight/unknown dispatches retained at once.
@@ -424,6 +425,8 @@ pub enum DispatchGateError {
     InFlightOutstanding,
     /// The recovered WAL projection is incomplete or internally inconsistent.
     InvalidRecoveryState,
+    /// The WAL admission capability no longer matches a current Admitted record.
+    StaleWalAdmission,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -705,8 +708,12 @@ impl TransportDispatchGate {
     /// barrier.
     pub fn prepare_after_verified_admission(
         &self,
+        journal: &DurableOperationEvidenceJournal,
         admission: VerifiedAdmittedOperation,
     ) -> Result<DispatchPermit, DispatchGateError> {
+        journal
+            .validate_verified_admission(&admission)
+            .map_err(|_| DispatchGateError::StaleWalAdmission)?;
         let request = dispatch_request_from_snapshot(admission.snapshot())?;
         self.prepare_request(request)
     }
@@ -1167,7 +1174,9 @@ mod tests {
 
         let verified = journal.verified_admission(operation_id).unwrap();
         let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
-        let permit = gate.prepare_after_verified_admission(verified).unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&journal, verified)
+            .unwrap();
         assert_eq!(permit.request.operation_id, operation_id);
 
         let guard = gate.begin_dispatch(permit).unwrap();
@@ -1257,9 +1266,48 @@ mod tests {
 
         let token = journal.verified_admission(admitted_id).unwrap();
         assert_eq!(
-            gate.prepare_after_verified_admission(token).err(),
+            gate.prepare_after_verified_admission(&journal, token).err(),
             Some(DispatchGateError::UnknownOutcomeOutstanding),
             "UNKNOWN from the same verified WAL must dominate unattempted recovery"
+        );
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn stale_admission_capability_is_rejected_after_wal_attempt() {
+        use crate::operation_evidence::{OperationDirection, OperationId};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x44; 32];
+        let operation_id = OperationId([0xD1; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 503).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0x81; 32],
+            )
+            .unwrap();
+        let stale_capability = journal.verified_admission(operation_id).unwrap();
+        journal.mark_attempted(operation_id, 2, [0x82; 32]).unwrap();
+
+        let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
+        assert_eq!(
+            gate.prepare_after_verified_admission(&journal, stale_capability)
+                .err(),
+            Some(DispatchGateError::StaleWalAdmission),
+            "a capability minted before Attempted must not be usable after the WAL advances"
         );
 
         drop(journal);
