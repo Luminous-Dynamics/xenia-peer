@@ -38,7 +38,8 @@
       "transport acceptance distinct from peer receipt and application observation",
       "model-level append versus sync fault separation",
       "fail-closed replay on injected torn journal tail",
-      "effect invocation only after successful Attempted sync"
+      "effect invocation only after successful Attempted sync",
+      "reference model exercises per-operation WAL admission capability staleness and one-shot use"
     ],
     "does_not_qualify": [
       "production WAL durability or fsync semantics",
@@ -49,7 +50,8 @@
       "real throughput, tail latency or hardware performance",
       "end-to-end Xenia integration",
       "actual filesystem or block-device atomicity guarantees",
-      "power-loss persistence semantics of any production filesystem"
+      "power-loss persistence semantics of any production filesystem",
+      "production capability construction/private-field guarantees are enforced by Rust type/API and separate production tests, not proven by this model"
     ]
   },
   "scenarios": [
@@ -240,6 +242,46 @@
         "ordered_events",
         "first_invariant",
         "final_state"
+      ]
+    },
+    {
+      "id": "DFX-022",
+      "name": "admission-capability-stale-after-attempted-transition",
+      "expected": "StaleAdmissionRejected",
+      "assert": [
+        "token_snapshot_was_admitted",
+        "wal_state_advances_to_attempted",
+        "same_token_cannot_prepare_dispatch"
+      ]
+    },
+    {
+      "id": "DFX-023",
+      "name": "unrelated-journal-append-does-not-invalidate-capability",
+      "expected": "CapabilityRemainsValid",
+      "assert": [
+        "target_operation_snapshot_unchanged",
+        "admission_event_witness_unchanged",
+        "global_journal_head_may_advance"
+      ]
+    },
+    {
+      "id": "DFX-024",
+      "name": "duplicate-capabilities-consume-one-dispatch-permit",
+      "expected": "SinglePermit",
+      "assert": [
+        "same_operation_can_mint_equivalent_tokens_while_admitted",
+        "first_token_prepare_succeeds",
+        "second_token_prepare_is_duplicate"
+      ]
+    },
+    {
+      "id": "DFX-025",
+      "name": "authority-epoch-change-stales_unattempted_capability",
+      "expected": "StaleAuthorityRejected",
+      "assert": [
+        "capability_binds_exact_authority_epoch",
+        "revocation_advances_epoch",
+        "no_permit_after_epoch_change"
       ]
     }
   ],
