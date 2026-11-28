@@ -227,6 +227,27 @@
         "generation_monotonicity",
         "owner_call_count_zero"
       ]
+    },
+    {
+      "id": "JHA-031",
+      "name": "a3-capability-remains-valid-after-unrelated-witnessed-wal-suffix",
+      "expected": "CapabilityStillValid",
+      "assert": [
+        "attempt_event_and_snapshot_unchanged",
+        "later_witness_generation_is_greater",
+        "later_witness_head_is_exact_local_prefix",
+        "original_a3_owner_permit_can_be_consumed_once"
+      ]
+    },
+    {
+      "id": "JHA-032",
+      "name": "a3-capability-rejects-same-generation-different-witness-head",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "same_witness_generation_requires_exact_same_checkpoint",
+        "same_generation_equivocation_rejected",
+        "owner_call_count_zero"
+      ]
     }
   ],
   "benchmarks": {
@@ -261,7 +282,9 @@
       "live_witness_revalidation_latency_p50_p95_p99_p999",
       "a3_owner_gate_overhead_p50_p95_p99_p999",
       "a3_tqot_evidence_complete_effects_per_second",
-      "owner_invocations_without_anchored_attempt_count"
+      "owner_invocations_without_anchored_attempt_count",
+      "a3_capability_revalidation_after_sibling_suffix_latency_us",
+      "same_generation_witness_equivocation_rejection_count"
     ],
     "anchor_modes": [
       "per-operation-witness-cas-before-effect",
@@ -300,6 +323,8 @@
     "A VerifiedAttemptedOperation proves the exact Attempted WAL event is included in an independently accepted witness checkpoint; it does not prove that the external effect happened or committed.",
     "The owner-issued receipt is a separate evidence stage. Ambiguous owner failure remains UNKNOWN and is never automatically retried.",
     "The in-memory witness is a test double only; no live remote/HSM/TPM witness backend is implemented.",
-    "No live A3 effect owner is wired by this research branch."
+    "No live A3 effect owner is wired by this research branch.",
+    "An A3 capability remains valid after a later higher-generation witness checkpoint only when the new checkpoint is an exact prefix of the same local WAL chain and the target operation remains in Attempted state.",
+    "The same witness generation must never refer to two different heads; same-generation equivocation fails closed."
   ]
 }
