@@ -8,7 +8,9 @@
     "prefix_index": "bounded WAL prefix-head vector including genesis",
     "production_witness_backend": false,
     "signed_receipt_verification": false,
-    "live_effect_integration": false
+    "live_effect_integration": false,
+    "a3_attempt_capability": "one-shot VerifiedAttemptedOperation minted only after independent witness CAS accepts the exact WAL prefix containing the durable EffectAttempted event",
+    "live_a3_effect_owner_integration": false
   },
   "invariants": {
     "empty_genesis_only_auto_initialization": true,
@@ -21,7 +23,11 @@
     "witness_generation_cas_is_monotonic": true,
     "witness_unavailable_fails_closed": true,
     "same_sequence_fork_rejected": true,
-    "session_and_clock_domain_are_bound": true
+    "session_and_clock_domain_are_bound": true,
+    "a3_owner_invocation_requires_witness_anchored_attempted": true,
+    "a3_attempt_capability_revalidates_live_witness_before_owner_call": true,
+    "a3_owner_receipt_is_separate_from_attempt_checkpoint": true,
+    "a3_unknown_never_auto_retries": true
   },
   "scenarios": [
     {
@@ -128,6 +134,175 @@
       "id": "JHA-021",
       "name": "batch-root-does-not-claim-frame-observation",
       "expected": "TransportAcceptedDistinctFromPeerObserved"
+    },
+    {
+      "id": "JHA-022",
+      "name": "a3-attempt-capability-requires-exact-witness-anchored-attempt",
+      "expected": "CapabilityIssuedOnlyAfterCAS",
+      "assert": [
+        "operation_state_is_attempted",
+        "attempt_event_hash_and_context_match",
+        "witness_cas_commits_exact_current_head",
+        "token_binds_operation_and_witness_generation"
+      ]
+    },
+    {
+      "id": "JHA-023",
+      "name": "unanchored-attempt-suffix-cannot-reach-a3-owner",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "attempted_wal_record_synced",
+        "witness_has_only_previous_prefix",
+        "anchor_function_returns_unanchored_or_cas_failure",
+        "owner_call_count_zero"
+      ]
+    },
+    {
+      "id": "JHA-024",
+      "name": "a3-attempt-capability-stales-after-unknown-transition",
+      "expected": "CapabilityRejected",
+      "assert": [
+        "same_operation_snapshot_changes",
+        "state_unknown",
+        "original_attempt_event_remains_but_no_owner_permit"
+      ]
+    },
+    {
+      "id": "JHA-025",
+      "name": "a3-attempt-capability-is-one-shot-per-operation",
+      "expected": "SingleCapability",
+      "assert": [
+        "second_anchor_attempt_rejected",
+        "no_second_owner_permit"
+      ]
+    },
+    {
+      "id": "JHA-026",
+      "name": "live-witness-must-still-accept-prefix-at-owner-boundary",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "witness_load_rechecked_immediately_before_owner",
+        "witness_unavailable_or_rollback_mismatch_fails_closed",
+        "owner_call_count_zero"
+      ]
+    },
+    {
+      "id": "JHA-027",
+      "name": "a3-owner-invoked_once-with-move-only-permit",
+      "expected": "OneInvocation",
+      "assert": [
+        "permit_is_nonclone_move_only",
+        "owner_adapter_takes_permit_by_value",
+        "invoke_wrapper_calls_owner_once",
+        "owner_receipt_is_separate_from_witness_checkpoint"
+      ]
+    },
+    {
+      "id": "JHA-028",
+      "name": "crash-after-attempt-anchor-before-owner-receipt",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "anchored_attempted_record_replayed",
+        "interrupted_attempt_recovers_unknown",
+        "no_new_attempt_capability_minted",
+        "no_auto_retry"
+      ]
+    },
+    {
+      "id": "JHA-029",
+      "name": "crash-after-owner-effect-before-owner-receipt",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "witness_anchor_survives_restart",
+        "owner_effect_count_is_not_assumed_from_wal",
+        "unknown_requires_external_reconciliation"
+      ]
+    },
+    {
+      "id": "JHA-030",
+      "name": "a3-gate-rejects-witness-head-rollback-or-fork",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "exact_prefix_verification",
+        "generation_monotonicity",
+        "owner_call_count_zero"
+      ]
+    },
+    {
+      "id": "JHA-031",
+      "name": "a3-capability-remains-valid-after-unrelated-witnessed-wal-suffix",
+      "expected": "CapabilityStillValid",
+      "assert": [
+        "attempt_event_and_snapshot_unchanged",
+        "later_witness_generation_is_greater",
+        "later_witness_head_is_exact_local_prefix",
+        "original_a3_owner_permit_can_be_consumed_once"
+      ]
+    },
+    {
+      "id": "JHA-032",
+      "name": "a3-capability-rejects-same-generation-different-witness-head",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "same_witness_generation_requires_exact_same_checkpoint",
+        "same_generation_equivocation_rejected",
+        "owner_call_count_zero"
+      ]
+    },
+    {
+      "id": "JHA-033",
+      "name": "restart-after-anchored-attempt-without-owner-receipt",
+      "expected": "UnknownNotReissued",
+      "assert": [
+        "attempted_prefix_remains_anchored",
+        "wal_replay_recovers_interrupted_attempt_to_unknown",
+        "no_new_attempt_capability_minted",
+        "unanchored_unknown_suffix_not_auto_promoted"
+      ]
+    },
+    {
+      "id": "JHA-034",
+      "name": "revocation-after-attempt-anchor-before-owner-commit",
+      "expected": "OwnerNotCommitted",
+      "assert": [
+        "capability_binds_admission_authority_epoch",
+        "owner_checks_current_epoch_at_linearization_point",
+        "revocation_wins_means_zero_effect_calls",
+        "witness_anchor_is_not_a_revocation_lock"
+      ]
+    },
+    {
+      "id": "JHA-035",
+      "name": "unknown-age-contributes-through-cutoff-until-verified-reconciliation",
+      "expected": "CensoredUnknownRetainedInDebt",
+      "assert": [
+        "unknown_start_is_first_durable_unknown",
+        "unresolved_operation_age_runs_to_cutoff",
+        "operation_remains_in_admission_cohort",
+        "no_timeout_terminalization"
+      ]
+    },
+    {
+      "id": "JHA-036",
+      "name": "risk-weighted-ambiguity-debt-uses-frozen-policy-manifest",
+      "expected": "ReproducibleRiskWeightedDebt",
+      "assert": [
+        "risk_weight_manifest_hash_fixed_before_run",
+        "same_inputs_produce_same_debt",
+        "per_tier_unweighted_age_also_reported",
+        "midrun_weight_change_rejected"
+      ]
+    },
+    {
+      "id": "JHA-037",
+      "name": "evidence-complete-tqot-rejects-transport-only-and-false-terminal-outcomes",
+      "expected": "NoFalseEvidenceCompleteCredit",
+      "assert": [
+        "transport_acceptance_not_terminal_proof",
+        "owner_error_without_no_commit_proof_remains_unknown",
+        "only_policy_required_verified_terminal_counts",
+        "all_admitted_operations_remain_in_cohort_denominator"
+      ]
     }
   ],
   "benchmarks": {
@@ -157,7 +332,24 @@
       "witness_unavailability_rate",
       "memory_bytes_per_prefix_index_entry",
       "recovery_time_after_process_restart_ms",
-      "end_to_end_effect_admission_time_ms"
+      "end_to_end_effect_admission_time_ms",
+      "a3_attempt_anchor_cas_latency_p50_p95_p99_p999",
+      "live_witness_revalidation_latency_p50_p95_p99_p999",
+      "a3_owner_gate_overhead_p50_p95_p99_p999",
+      "a3_tqot_evidence_complete_effects_per_second",
+      "owner_invocations_without_anchored_attempt_count",
+      "a3_capability_revalidation_after_sibling_suffix_latency_us",
+      "same_generation_witness_equivocation_rejection_count",
+      "a3_revocation_to_owner_linearization_race_rejections",
+      "owner_commit_after_revocation_count",
+      "unknown_unweighted_age_seconds_p50_p95_p99_p999",
+      "unknown_risk_weighted_debt_seconds_per_1000_admissions",
+      "unknown_verified_reconciliation_latency_p50_p95_p99_p999",
+      "unknown_unresolved_count_at_measurement_cutoff",
+      "evidence_complete_outcome_rate_by_assurance_tier",
+      "evidence_complete_tqot_by_assurance_tier",
+      "false_terminalization_or_unverified_resolution_count",
+      "admission_to_evidence_complete_latency_p50_p95_p99_p999"
     ],
     "anchor_modes": [
       "per-operation-witness-cas-before-effect",
@@ -168,7 +360,45 @@
       "input-clipboard-file-high-risk",
       "video-60fps-audio-stream",
       "telemetry-control-plane"
-    ]
+    ],
+    "ambiguity_debt": {
+      "name": "risk_weighted_unknown_exposure",
+      "definition": "sum over operations of policy_bound_risk_weight(operation_assurance_tier,resource_class) multiplied by elapsed wall-clock seconds from first durable UNKNOWN observation to independently verified reconciliation or measurement cutoff",
+      "report_both": [
+        "unweighted_unknown_age_distribution",
+        "risk_weighted_unknown_debt"
+      ],
+      "weight_source": "versioned policy manifest fixed before the run; weights are not tuned after seeing results",
+      "censoring": "operations still UNKNOWN at cutoff contribute elapsed age through cutoff and remain in unresolved_count; never drop or treat as successful",
+      "anti_gaming_invariants": [
+        "UNKNOWN cannot be closed by timeout",
+        "transport acceptance cannot resolve UNKNOWN",
+        "owner error cannot be treated as NotCommitted without owner proof",
+        "reconciliation must bind exact canonical OperationId and context digest",
+        "risk weights cannot be changed mid-run",
+        "report admission denominator and evidence-complete outcomes alongside debt"
+      ],
+      "purpose": "quantify the operational cost of conservative safety without rewarding unsafe retries or false terminalization"
+    },
+    "evidence_complete_tqot": {
+      "definition": "count of operations reaching the policy-required independently evidenced terminal outcome divided by wall-clock duration, reported separately per assurance tier",
+      "denominator": "all admitted operations in the measurement cohort; report unresolved and censored members explicitly",
+      "never_substitute": [
+        "raw packet throughput",
+        "local transport acceptance",
+        "owner invocation count",
+        "WAL append rate"
+      ],
+      "co_report": [
+        "admission_to_evidence_complete_latency",
+        "unknown_fraction",
+        "unknown_risk_weighted_debt",
+        "false_success_count",
+        "duplicate_effect_count",
+        "evidence_bytes_per_operation",
+        "cpu_per_evidence_complete_outcome"
+      ]
+    }
   },
   "provisional_targets_not_results": {
     "local_prefix_verification_p99_us": 50,
@@ -176,7 +406,15 @@
     "forked_wal_prefixes_accepted": 0,
     "unanchored_suffixes_auto_promoted": 0,
     "new_effects_dispatched_when_witness_unavailable": 0,
-    "stale_generation_cas_winners": 0
+    "stale_generation_cas_winners": 0,
+    "zero_tolerance_correctness": {
+      "owner_invocations_without_anchored_attempt": 0,
+      "duplicate_owner_invocations_per_canonical_operation_id": 0,
+      "automatic_unknown_retries": 0,
+      "false_terminalization_of_unknown": 0,
+      "rollback_or_fork_accepted": 0,
+      "effect_commits_after_revocation_wins_owner_linearization": 0
+    }
   },
   "measurement_requirements": {
     "record_cpu_os_kernel_filesystem_and_rust_toolchain": true,
@@ -185,11 +423,24 @@
     "record_generation_and_conflict_history": true,
     "record_all_raw_samples": true,
     "separate_local_prefix_cost_from_remote_witness_cost": true,
-    "record_exact_commit_sha_and_workflow_receipts": true
+    "record_exact_commit_sha_and_workflow_receipts": true,
+    "compare_matched_assurance_tiers": true,
+    "freeze_risk_weight_policy_before_measurement": true,
+    "report_censored_unknowns_at_cutoff": true
   },
   "bounds": {
     "max_operations_per_session": 4096,
     "max_events_per_session": 32768,
     "max_prefix_index_entries": 32769
-  }
+  },
+  "claim_boundaries": [
+    "A VerifiedAttemptedOperation proves the exact Attempted WAL event is included in an independently accepted witness checkpoint; it does not prove that the external effect happened or committed.",
+    "The owner-issued receipt is a separate evidence stage. Ambiguous owner failure remains UNKNOWN and is never automatically retried.",
+    "The in-memory witness is a test double only; no live remote/HSM/TPM witness backend is implemented.",
+    "No live A3 effect owner is wired by this research branch.",
+    "An A3 capability remains valid after a later higher-generation witness checkpoint only when the new checkpoint is an exact prefix of the same local WAL chain and the target operation remains in Attempted state.",
+    "The same witness generation must never refer to two different heads; same-generation equivocation fails closed.",
+    "An anchored Attempted operation interrupted before a durable owner result recovers as UNKNOWN; the witness checkpoint does not authorize replaying the effect.",
+    "Witness-anchored Attempted evidence does not serialize revocation with the external owner commit; the owner adapter must enforce the exact authority epoch at its local linearization point."
+  ]
 }
