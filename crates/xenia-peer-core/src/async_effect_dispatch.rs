@@ -478,10 +478,10 @@ pub struct TransportDispatchGate {
 }
 
 impl TransportDispatchGate {
-    /// Create a gate for a genuinely new authenticated session.
-    ///
-    /// Do not use this constructor to resume a prior session. Resumed sessions
-    /// must use restore with a complete projection from the verified WAL.
+    /// Test-only constructor for isolated state-machine tests. Production
+    /// sessions, including brand-new empty journals, must be created from a
+    /// one-time VerifiedOperationJournalProjection.
+    #[cfg(test)]
     pub fn new(
         session_fingerprint: [u8; 32],
         authority_epoch: u64,
@@ -708,14 +708,21 @@ impl TransportDispatchGate {
     /// barrier.
     pub fn prepare_after_verified_admission(
         &self,
-        journal: &DurableOperationEvidenceJournal,
+        journal: &mut DurableOperationEvidenceJournal,
         admission: VerifiedAdmittedOperation,
     ) -> Result<DispatchPermit, DispatchGateError> {
         journal
             .validate_verified_admission(&admission)
-            .map_err(|_| DispatchGateError::StaleWalAdmission)?;
+            .map_err(map_wal_capability_error)?;
         let request = dispatch_request_from_snapshot(admission.snapshot())?;
-        self.prepare_request(request)
+        let permit = self.prepare_request(request)?;
+        if let Err(error) = journal.consume_verified_admission(&admission) {
+            // Do not leave a prepared permit alive if the journal could not
+            // reserve this OperationId for this one gate.
+            drop(permit);
+            return Err(map_wal_capability_error(error));
+        }
+        Ok(permit)
     }
 
     fn prepare_request(
@@ -1032,6 +1039,17 @@ pub fn derive_dispatch_operation_id(
     OperationId(operation_id)
 }
 
+fn map_wal_capability_error(
+    error: crate::operation_evidence_wal::DurableOperationJournalError,
+) -> DispatchGateError {
+    match error {
+        crate::operation_evidence_wal::DurableOperationJournalError::DispatchCapabilityConsumed => {
+            DispatchGateError::DuplicateOperation
+        }
+        _ => DispatchGateError::StaleWalAdmission,
+    }
+}
+
 fn dispatch_request_from_snapshot(
     snapshot: OperationSnapshot,
 ) -> Result<DispatchRequest, DispatchGateError> {
@@ -1175,7 +1193,7 @@ mod tests {
         let verified = journal.verified_admission(operation_id).unwrap();
         let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
         let permit = gate
-            .prepare_after_verified_admission(&journal, verified)
+            .prepare_after_verified_admission(&mut journal, verified)
             .unwrap();
         assert_eq!(permit.request.operation_id, operation_id);
 
@@ -1266,7 +1284,7 @@ mod tests {
 
         let token = journal.verified_admission(admitted_id).unwrap();
         assert_eq!(
-            gate.prepare_after_verified_admission(&journal, token).err(),
+            gate.prepare_after_verified_admission(&mut journal, token).err(),
             Some(DispatchGateError::UnknownOutcomeOutstanding),
             "UNKNOWN from the same verified WAL must dominate unattempted recovery"
         );
@@ -1321,7 +1339,7 @@ mod tests {
 
         let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
         let permit = gate
-            .prepare_after_verified_admission(&journal, capability)
+            .prepare_after_verified_admission(&mut journal, capability)
             .unwrap();
         assert_eq!(permit.request.operation_id, first_id);
         drop(permit);
@@ -1360,10 +1378,10 @@ mod tests {
         let second = journal.verified_admission(operation_id).unwrap();
         let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
         let permit = gate
-            .prepare_after_verified_admission(&journal, first)
+            .prepare_after_verified_admission(&mut journal, first)
             .unwrap();
         assert_eq!(
-            gate.prepare_after_verified_admission(&journal, second).err(),
+            gate.prepare_after_verified_admission(&mut journal, second).err(),
             Some(DispatchGateError::DuplicateOperation)
         );
         drop(permit);
@@ -1400,7 +1418,7 @@ mod tests {
 
         let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
         assert_eq!(
-            gate.prepare_after_verified_admission(&journal, stale_capability)
+            gate.prepare_after_verified_admission(&mut journal, stale_capability)
                 .err(),
             Some(DispatchGateError::StaleWalAdmission),
             "a capability minted before Attempted must not be usable after the WAL advances"
