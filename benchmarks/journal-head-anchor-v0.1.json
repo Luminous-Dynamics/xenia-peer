@@ -8,7 +8,9 @@
     "prefix_index": "bounded WAL prefix-head vector including genesis",
     "production_witness_backend": false,
     "signed_receipt_verification": false,
-    "live_effect_integration": false
+    "live_effect_integration": false,
+    "a3_attempt_capability": "one-shot VerifiedAttemptedOperation minted only after independent witness CAS accepts the exact WAL prefix containing the durable EffectAttempted event",
+    "live_a3_effect_owner_integration": false
   },
   "invariants": {
     "empty_genesis_only_auto_initialization": true,
@@ -21,7 +23,11 @@
     "witness_generation_cas_is_monotonic": true,
     "witness_unavailable_fails_closed": true,
     "same_sequence_fork_rejected": true,
-    "session_and_clock_domain_are_bound": true
+    "session_and_clock_domain_are_bound": true,
+    "a3_owner_invocation_requires_witness_anchored_attempted": true,
+    "a3_attempt_capability_revalidates_live_witness_before_owner_call": true,
+    "a3_owner_receipt_is_separate_from_attempt_checkpoint": true,
+    "a3_unknown_never_auto_retries": true
   },
   "scenarios": [
     {
@@ -128,6 +134,99 @@
       "id": "JHA-021",
       "name": "batch-root-does-not-claim-frame-observation",
       "expected": "TransportAcceptedDistinctFromPeerObserved"
+    },
+    {
+      "id": "JHA-022",
+      "name": "a3-attempt-capability-requires-exact-witness-anchored-attempt",
+      "expected": "CapabilityIssuedOnlyAfterCAS",
+      "assert": [
+        "operation_state_is_attempted",
+        "attempt_event_hash_and_context_match",
+        "witness_cas_commits_exact_current_head",
+        "token_binds_operation_and_witness_generation"
+      ]
+    },
+    {
+      "id": "JHA-023",
+      "name": "unanchored-attempt-suffix-cannot-reach-a3-owner",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "attempted_wal_record_synced",
+        "witness_has_only_previous_prefix",
+        "anchor_function_returns_unanchored_or_cas_failure",
+        "owner_call_count_zero"
+      ]
+    },
+    {
+      "id": "JHA-024",
+      "name": "a3-attempt-capability-stales-after-unknown-transition",
+      "expected": "CapabilityRejected",
+      "assert": [
+        "same_operation_snapshot_changes",
+        "state_unknown",
+        "original_attempt_event_remains_but_no_owner_permit"
+      ]
+    },
+    {
+      "id": "JHA-025",
+      "name": "a3-attempt-capability-is-one-shot-per-operation",
+      "expected": "SingleCapability",
+      "assert": [
+        "second_anchor_attempt_rejected",
+        "no_second_owner_permit"
+      ]
+    },
+    {
+      "id": "JHA-026",
+      "name": "live-witness-must-still-accept-prefix-at-owner-boundary",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "witness_load_rechecked_immediately_before_owner",
+        "witness_unavailable_or_rollback_mismatch_fails_closed",
+        "owner_call_count_zero"
+      ]
+    },
+    {
+      "id": "JHA-027",
+      "name": "a3-owner-invoked_once-with-move-only-permit",
+      "expected": "OneInvocation",
+      "assert": [
+        "permit_is_nonclone_move_only",
+        "owner_adapter_takes_permit_by_value",
+        "invoke_wrapper_calls_owner_once",
+        "owner_receipt_is_separate_from_witness_checkpoint"
+      ]
+    },
+    {
+      "id": "JHA-028",
+      "name": "crash-after-attempt-anchor-before-owner-receipt",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "anchored_attempted_record_replayed",
+        "interrupted_attempt_recovers_unknown",
+        "no_new_attempt_capability_minted",
+        "no_auto_retry"
+      ]
+    },
+    {
+      "id": "JHA-029",
+      "name": "crash-after-owner-effect-before-owner-receipt",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "witness_anchor_survives_restart",
+        "owner_effect_count_is_not_assumed_from_wal",
+        "unknown_requires_external_reconciliation"
+      ]
+    },
+    {
+      "id": "JHA-030",
+      "name": "a3-gate-rejects-witness-head-rollback-or-fork",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "exact_prefix_verification",
+        "generation_monotonicity",
+        "owner_call_count_zero"
+      ]
     }
   ],
   "benchmarks": {
@@ -157,7 +256,12 @@
       "witness_unavailability_rate",
       "memory_bytes_per_prefix_index_entry",
       "recovery_time_after_process_restart_ms",
-      "end_to_end_effect_admission_time_ms"
+      "end_to_end_effect_admission_time_ms",
+      "a3_attempt_anchor_cas_latency_p50_p95_p99_p999",
+      "live_witness_revalidation_latency_p50_p95_p99_p999",
+      "a3_owner_gate_overhead_p50_p95_p99_p999",
+      "a3_tqot_evidence_complete_effects_per_second",
+      "owner_invocations_without_anchored_attempt_count"
     ],
     "anchor_modes": [
       "per-operation-witness-cas-before-effect",
@@ -191,5 +295,11 @@
     "max_operations_per_session": 4096,
     "max_events_per_session": 32768,
     "max_prefix_index_entries": 32769
-  }
+  },
+  "claim_boundaries": [
+    "A VerifiedAttemptedOperation proves the exact Attempted WAL event is included in an independently accepted witness checkpoint; it does not prove that the external effect happened or committed.",
+    "The owner-issued receipt is a separate evidence stage. Ambiguous owner failure remains UNKNOWN and is never automatically retried.",
+    "The in-memory witness is a test double only; no live remote/HSM/TPM witness backend is implemented.",
+    "No live A3 effect owner is wired by this research branch."
+  ]
 }
