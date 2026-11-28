@@ -1,0 +1,170 @@
+{
+  "schema": "xenia-assurance-tier-benchmark-preregistration-v0.1",
+  "id": "XPA-TIER-001",
+  "status": "preregistered_unmeasured",
+  "subject": {
+    "repository": "Luminous-Dynamics/xenia-peer",
+    "branch": "research/xenia-assurance-tier-wal-v2-v0.1",
+    "issue": 563,
+    "base": "research/xenia-canonical-wal-dispatch-identity-v0.1"
+  },
+  "tiers": [
+    {
+      "id": "A0",
+      "discriminant": "0x10",
+      "name": "EphemeralStream",
+      "operations": [
+        "video_frame",
+        "audio_frame",
+        "telemetry_sample"
+      ],
+      "per_sample_wal_sync": false,
+      "per_sample_witness_cas": false,
+      "completion_evidence": [
+        "local_transport_acceptance",
+        "receiver_decode_or_playback_only_if_measured"
+      ]
+    },
+    {
+      "id": "A1",
+      "discriminant": "0x11",
+      "name": "ReversibleInteraction",
+      "operations": [
+        "reversible_input_batch",
+        "reversible_ui_action"
+      ],
+      "completion_evidence": [
+        "permission_admission",
+        "local_effect_owner_receipt"
+      ],
+      "target_application_consumption_inferred": false
+    },
+    {
+      "id": "A2",
+      "discriminant": "0x12",
+      "name": "StateChanging",
+      "operations": [
+        "clipboard_mutation",
+        "file_publication",
+        "configuration_change"
+      ],
+      "completion_evidence": [
+        "durable_admission",
+        "durable_attempted_before_owner",
+        "owner_commit_not_committed_or_unknown_receipt",
+        "idempotency_or_reconciliation_contract"
+      ]
+    },
+    {
+      "id": "A3",
+      "discriminant": "0x13",
+      "name": "IrreversibleHighImpact",
+      "operations": [
+        "privileged_or_irreversible_effect"
+      ],
+      "completion_evidence": [
+        "A2_evidence",
+        "independently_witnessed_attempted_prefix",
+        "live_witness_revalidation",
+        "authenticated_owner_receipt",
+        "human_unknown_resolution_where_required"
+      ]
+    }
+  ],
+  "legacy_tier": {
+    "id": "LegacyUnclassified",
+    "discriminant": "0xFF",
+    "new_admission_allowed": false,
+    "mutation_capability_allowed": false,
+    "automatic_migration_default": false
+  },
+  "benchmark_matrix": {
+    "operation_classes": [
+      "stream_sample",
+      "input_batch",
+      "clipboard_write",
+      "file_publish",
+      "privileged_owner_call"
+    ],
+    "workload_sizes": [
+      1,
+      8,
+      32,
+      128
+    ],
+    "payload_bytes": [
+      64,
+      1024,
+      4096,
+      65536
+    ],
+    "comparison_arms": [
+      "A0_transport_only",
+      "A1_local_owner_receipt",
+      "A2_wal_sync_and_idempotent_owner",
+      "A3_wal_sync_plus_remote_witness_cas",
+      "v1_legacy_unclassified_negative_control",
+      "malicious_tier_downgrade_mutant"
+    ],
+    "metrics": [
+      "TQOT_by_tier",
+      "raw_throughput_by_operation_class",
+      "admission_latency_p50_p95_p99_p999",
+      "owner_completion_latency_p50_p95_p99_p999",
+      "wal_append_fsync_latency",
+      "witness_cas_latency_p50_p95_p99_p999",
+      "live_witness_revalidation_latency",
+      "cpu_per_qualified_outcome",
+      "evidence_bytes_per_qualified_outcome",
+      "memory_per_operation",
+      "false_success_count",
+      "duplicate_effect_count",
+      "unknown_fraction",
+      "unknown_age_p50_p95_p99",
+      "reconciliation_latency_p95_p99",
+      "a0_a1_user_visible_tail_latency_overhead",
+      "v1_migration_verification_time",
+      "v1_untrusted_prefix_count"
+    ],
+    "correctness_targets": {
+      "false_success_count": 0,
+      "duplicate_effect_count": 0,
+      "unknown_automatic_retry_count": 0,
+      "tier_downgrade_acceptance_count": 0,
+      "unclassified_legacy_mutation_acceptance_count": 0,
+      "policy_tier_digest_mismatch_acceptance_count": 0
+    }
+  },
+  "migration_requirements": [
+    "Verify original v1 WAL and independent checkpoint before copying forward.",
+    "Preserve exact v1 head as immutable migration parent evidence.",
+    "Create v2 genesis and signed/authenticated migration event binding exact v1 head.",
+    "Copy old operation identities and outcomes as LegacyUnclassified historical records; keep them non-dispatchable.",
+    "Preserve UNKNOWN and never rewrite original OperationIds/context.",
+    "Require fresh v2 policy admission and new OperationId for any new mutation.",
+    "Require explicit administrative trust bootstrap when no v1 external checkpoint exists."
+  ],
+  "controls": [
+    "The policy engine assigns tier; caller cannot choose or lower it.",
+    "The canonical context digest includes the stable tier discriminant.",
+    "The policy digest commits to tier and exact scope.",
+    "Tier changes after admission require new OperationId and new admission.",
+    "Report raw throughput and TQOT separately.",
+    "At least 30 independent samples per measured case; retain raw data, confidence intervals, exact commit and hardware receipts.",
+    "No local simulator rate is compared with production owner throughput."
+  ],
+  "provisional_targets_not_results": {
+    "false_success_count": 0,
+    "duplicate_effect_count": 0,
+    "unknown_automatic_retry_count": 0,
+    "tier_downgrade_acceptance_count": 0,
+    "note": "Correctness targets are absolute. Performance targets require a real witness backend and matched baseline measurements."
+  },
+  "claim_boundaries": [
+    "No WAL v2 source migration is implemented in this branch.",
+    "No policy engine is modified; a typed tier alone does not prove the policy engine assigned it correctly.",
+    "Legacy v1 tiers cannot be inferred from missing fields.",
+    "A3 witness continuity does not prove owner truth or application observation.",
+    "No benchmark result or SOTA claim is made."
+  ]
+}
