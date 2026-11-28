@@ -308,7 +308,15 @@
       "a3_capability_revalidation_after_sibling_suffix_latency_us",
       "same_generation_witness_equivocation_rejection_count",
       "a3_revocation_to_owner_linearization_race_rejections",
-      "owner_commit_after_revocation_count"
+      "owner_commit_after_revocation_count",
+      "unknown_unweighted_age_seconds_p50_p95_p99_p999",
+      "unknown_risk_weighted_debt_seconds_per_1000_admissions",
+      "unknown_verified_reconciliation_latency_p50_p95_p99_p999",
+      "unknown_unresolved_count_at_measurement_cutoff",
+      "evidence_complete_outcome_rate_by_assurance_tier",
+      "evidence_complete_tqot_by_assurance_tier",
+      "false_terminalization_or_unverified_resolution_count",
+      "admission_to_evidence_complete_latency_p50_p95_p99_p999"
     ],
     "anchor_modes": [
       "per-operation-witness-cas-before-effect",
@@ -319,7 +327,45 @@
       "input-clipboard-file-high-risk",
       "video-60fps-audio-stream",
       "telemetry-control-plane"
-    ]
+    ],
+    "ambiguity_debt": {
+      "name": "risk_weighted_unknown_exposure",
+      "definition": "sum over operations of policy_bound_risk_weight(operation_assurance_tier,resource_class) multiplied by elapsed wall-clock seconds from first durable UNKNOWN observation to independently verified reconciliation or measurement cutoff",
+      "report_both": [
+        "unweighted_unknown_age_distribution",
+        "risk_weighted_unknown_debt"
+      ],
+      "weight_source": "versioned policy manifest fixed before the run; weights are not tuned after seeing results",
+      "censoring": "operations still UNKNOWN at cutoff contribute elapsed age through cutoff and remain in unresolved_count; never drop or treat as successful",
+      "anti_gaming_invariants": [
+        "UNKNOWN cannot be closed by timeout",
+        "transport acceptance cannot resolve UNKNOWN",
+        "owner error cannot be treated as NotCommitted without owner proof",
+        "reconciliation must bind exact canonical OperationId and context digest",
+        "risk weights cannot be changed mid-run",
+        "report admission denominator and evidence-complete outcomes alongside debt"
+      ],
+      "purpose": "quantify the operational cost of conservative safety without rewarding unsafe retries or false terminalization"
+    },
+    "evidence_complete_tqot": {
+      "definition": "count of operations reaching the policy-required independently evidenced terminal outcome divided by wall-clock duration, reported separately per assurance tier",
+      "denominator": "all admitted operations in the measurement cohort; report unresolved and censored members explicitly",
+      "never_substitute": [
+        "raw packet throughput",
+        "local transport acceptance",
+        "owner invocation count",
+        "WAL append rate"
+      ],
+      "co_report": [
+        "admission_to_evidence_complete_latency",
+        "unknown_fraction",
+        "unknown_risk_weighted_debt",
+        "false_success_count",
+        "duplicate_effect_count",
+        "evidence_bytes_per_operation",
+        "cpu_per_evidence_complete_outcome"
+      ]
+    }
   },
   "provisional_targets_not_results": {
     "local_prefix_verification_p99_us": 50,
@@ -327,7 +373,15 @@
     "forked_wal_prefixes_accepted": 0,
     "unanchored_suffixes_auto_promoted": 0,
     "new_effects_dispatched_when_witness_unavailable": 0,
-    "stale_generation_cas_winners": 0
+    "stale_generation_cas_winners": 0,
+    "zero_tolerance_correctness": {
+      "owner_invocations_without_anchored_attempt": 0,
+      "duplicate_owner_invocations_per_canonical_operation_id": 0,
+      "automatic_unknown_retries": 0,
+      "false_terminalization_of_unknown": 0,
+      "rollback_or_fork_accepted": 0,
+      "effect_commits_after_revocation_wins_owner_linearization": 0
+    }
   },
   "measurement_requirements": {
     "record_cpu_os_kernel_filesystem_and_rust_toolchain": true,
@@ -336,7 +390,10 @@
     "record_generation_and_conflict_history": true,
     "record_all_raw_samples": true,
     "separate_local_prefix_cost_from_remote_witness_cost": true,
-    "record_exact_commit_sha_and_workflow_receipts": true
+    "record_exact_commit_sha_and_workflow_receipts": true,
+    "compare_matched_assurance_tiers": true,
+    "freeze_risk_weight_policy_before_measurement": true,
+    "report_censored_unknowns_at_cutoff": true
   },
   "bounds": {
     "max_operations_per_session": 4096,
