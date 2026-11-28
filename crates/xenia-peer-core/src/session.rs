@@ -119,6 +119,7 @@ impl LaneSession {
 
     /// Install initial transcript-derived lane keys.
     pub fn install_schedule(&mut self, schedule: &SessionKeySchedule) {
+        self.tick();
         self.control.install_key(schedule.control);
         self.video.install_key(schedule.video);
         self.audio.install_key(schedule.audio);
@@ -127,6 +128,7 @@ impl LaneSession {
 
     /// Install rekey-epoch lane keys.
     pub fn install_rekey_keys(&mut self, keys: &RekeyEpochKeys) {
+        self.tick();
         self.control.install_key(keys.control);
         self.video.install_key(keys.video);
         self.audio.install_key(keys.audio);
@@ -168,6 +170,7 @@ impl LaneSession {
     /// post-handshake. Fills in `sequence` and `timestamp_ms`
     /// automatically. See [`LaneSession::open_input`].
     pub fn seal_input_event(&mut self, payload: Vec<u8>) -> Result<Vec<u8>, SessionError> {
+        self.tick();
         let input = RawInput {
             sequence: self.next_input_seq(),
             timestamp_ms: now_ms(),
@@ -180,6 +183,7 @@ impl LaneSession {
     /// [`LaneSession::seal_input_event`] for why this uses the control
     /// lane's key directly rather than the `XLN1` lane-envelope format.
     pub fn open_input(&mut self, envelope: &[u8]) -> Result<RawInput, SessionError> {
+        self.tick();
         let wire_input = open_input(envelope, &mut self.control)?;
         input_from_wire(&wire_input).map_err(Into::into)
     }
@@ -207,6 +211,7 @@ impl LaneSession {
         &mut self,
         content: crate::frame::ClipboardContent,
     ) -> Result<Vec<u8>, SessionError> {
+        self.tick();
         let clip = crate::frame::RawClipboard {
             sequence: self.next_clipboard_seq(),
             timestamp_ms: now_ms(),
@@ -226,6 +231,7 @@ impl LaneSession {
         &mut self,
         envelope: &[u8],
     ) -> Result<crate::frame::RawClipboard, SessionError> {
+        self.tick();
         xenia_wire::open(envelope, &mut self.control).map_err(Into::into)
     }
 
@@ -240,6 +246,7 @@ impl LaneSession {
         message: crate::frame::FileTransferMessage,
         is_host: bool,
     ) -> Result<Vec<u8>, SessionError> {
+        self.tick();
         let payload_type = if is_host {
             crate::frame::PAYLOAD_TYPE_FILE_TRANSFER_FROM_HOST
         } else {
@@ -254,6 +261,7 @@ impl LaneSession {
         &mut self,
         envelope: &[u8],
     ) -> Result<crate::frame::FileTransferMessage, SessionError> {
+        self.tick();
         xenia_wire::open(envelope, &mut self.control).map_err(Into::into)
     }
 
@@ -272,6 +280,7 @@ impl LaneSession {
 
     /// Seal a frame on its semantic lane.
     pub fn seal_frame(&mut self, frame: &RawFrame) -> Result<Vec<u8>, SessionError> {
+        self.tick();
         let lane = FrameLane::for_frame(frame);
         let wire = self.lane_mut(lane);
         let sealed = xenia_wire::seal_frame(&frame_as_wire(frame)?, wire)?;
@@ -442,6 +451,7 @@ impl Session {
     /// Install a 32-byte session key. Must be called before any
     /// `seal_*` or `open_*` call.
     pub fn install_key(&mut self, key: [u8; 32]) {
+        self.wire.tick();
         self.wire.install_key(key);
     }
 
@@ -457,6 +467,7 @@ impl Session {
         &mut self,
         event: xenia_wire::consent::ConsentEvent,
     ) -> Result<xenia_wire::consent::ConsentState, xenia_wire::consent::ConsentViolation> {
+        self.wire.tick();
         self.wire.observe_consent(event)
     }
 
@@ -534,6 +545,7 @@ impl Session {
         height: u32,
         pixels: Vec<u8>,
     ) -> Result<Vec<u8>, SessionError> {
+        self.wire.tick();
         self.check_consent_for_frame()?;
         let now = now_ms();
         let frame = RawFrame::rgba8(self.next_frame_id(), now, width, height, pixels);
@@ -549,6 +561,7 @@ impl Session {
     /// Seal a fully-constructed `RawFrame` on the forward path.
     /// Checks `ConsentState` to ensure the session is authorized.
     pub fn seal_frame(&mut self, frame: &RawFrame) -> Result<Vec<u8>, SessionError> {
+        self.wire.tick();
         self.check_consent_for_frame()?;
         xenia_wire::seal_frame(&frame_as_wire(frame)?, &mut self.wire).map_err(Into::into)
     }
@@ -559,6 +572,7 @@ impl Session {
     /// post-handshake capabilities/rekey messages can be exchanged before runtime
     /// consent authorizes capture/audio/video flow.
     pub fn seal_control_frame(&mut self, frame: &RawFrame) -> Result<Vec<u8>, SessionError> {
+        self.wire.tick();
         if !matches!(
             frame.pixel_format,
             crate::frame::PixelFormat::Capabilities | crate::frame::PixelFormat::Rekey
@@ -584,6 +598,7 @@ impl Session {
     /// Rejects envelopes whose pixel buffer doesn't match the declared
     /// width × height × format (returns `Codec(...)`).
     pub fn open_frame(&mut self, envelope: &[u8]) -> Result<RawFrame, SessionError> {
+        self.wire.tick();
         let wire_frame = open_frame(envelope, &mut self.wire)?;
         let frame = frame_from_wire(&wire_frame)?;
         if !frame.validate() {
@@ -598,6 +613,7 @@ impl Session {
     /// in `sequence` (from [`Session::next_input_seq`]) and
     /// `timestamp_ms` automatically.
     pub fn seal_input_event(&mut self, payload: Vec<u8>) -> Result<Vec<u8>, SessionError> {
+        self.wire.tick();
         let input = RawInput {
             sequence: self.next_input_seq(),
             timestamp_ms: now_ms(),
@@ -608,6 +624,7 @@ impl Session {
 
     /// Open a sealed input envelope on the host side.
     pub fn open_input(&mut self, envelope: &[u8]) -> Result<RawInput, SessionError> {
+        self.wire.tick();
         let wire_input = open_input(envelope, &mut self.wire)?;
         input_from_wire(&wire_input).map_err(Into::into)
     }
@@ -759,6 +776,49 @@ mod tests {
         let opened = viewer.open_frame(&sealed).unwrap();
         assert_eq!(opened.pixel_format, crate::frame::PixelFormat::Audio);
         assert_eq!(crate::frame::RawAudio::from_frame(&opened).unwrap(), audio);
+    }
+
+    fn lane_session_with_grace(
+        source_id: [u8; 8],
+        epoch: u8,
+        grace: Duration,
+    ) -> LaneSession {
+        LaneSession {
+            control: WireSession::with_source_id(source_id, epoch).with_rekey_grace(grace),
+            video: WireSession::with_source_id(source_id, epoch).with_rekey_grace(grace),
+            audio: WireSession::with_source_id(source_id, epoch).with_rekey_grace(grace),
+            telemetry: WireSession::with_source_id(source_id, epoch).with_rekey_grace(grace),
+            next_frame_id: 0,
+            next_input_seq: 0,
+            next_clipboard_seq: 0,
+            last_frame_sent_ms: 0,
+        }
+    }
+
+    #[test]
+    fn lane_session_input_open_expires_previous_key_after_idle_grace() {
+        let grace = Duration::from_millis(10);
+        let source_id = [0xA1; 8];
+        let epoch = 0x27;
+        let mut sender = lane_session_with_grace(source_id, epoch, grace);
+        let mut receiver = lane_session_with_grace(source_id, epoch, grace);
+
+        sender.control.install_key([0x11; 32]);
+        receiver.control.install_key([0x11; 32]);
+        let old_generation_envelope = sender
+            .seal_input_event(b"old-generation-input".to_vec())
+            .unwrap();
+
+        // Rekey only the receiver's control lane and then leave the session
+        // idle. No incoming frame arrives to trigger open_frame()'s existing
+        // lazy tick path.
+        receiver.control.install_key([0x22; 32]);
+        std::thread::sleep(grace + Duration::from_millis(15));
+
+        assert!(
+            receiver.open_input(&old_generation_envelope).is_err(),
+            "open_input must expire previous-generation keys even without frame traffic"
+        );
     }
 
     #[test]
