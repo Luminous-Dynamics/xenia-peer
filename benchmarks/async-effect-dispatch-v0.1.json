@@ -355,6 +355,28 @@
         "journal_head_may_advance",
         "no_global_head_equality_requirement"
       ]
+    },
+    {
+      "id": "AED-036",
+      "name": "unrelated-wal-append-preserves-live-operation-capability",
+      "expected": "CapabilityStillValid",
+      "assert": [
+        "same_operation_snapshot",
+        "same_admission_event_sequence_and_hash",
+        "journal_head_may_advance",
+        "prepare_accepts_same_canonical_id"
+      ]
+    },
+    {
+      "id": "AED-037",
+      "name": "separately-minted-same-operation-capabilities-remain-one-shot",
+      "expected": "SinglePermit",
+      "assert": [
+        "two_tokens_may_reference_same_admitted_snapshot",
+        "first_prepare_succeeds",
+        "second_prepare_fails_duplicate_operation",
+        "one_effect_dispatch_identity"
+      ]
     }
   ],
   "benchmark_matrix": {
@@ -570,6 +592,6 @@
       "committed_observed_rejected_not_committed_reconciled": "not redispatchable; preserve operation-sequence high-water"
     },
     "evidence_boundary": "WAL hash-chain verification is local integrity, not external rollback-resistant witness authentication",
-    "capability_revalidation": "Gate verifies the exact operation snapshot is still Admitted and the original AuthorizationAdmitted event hash/sequence remains present in the current healthy journal; unrelated operation appends do not invalidate it."
+    "capability_revalidation": "The live journal rechecks exact current operation snapshot and original AuthorizationAdmitted event sequence/hash/context; unrelated WAL appends do not invalidate it. The dispatch gate independently prevents separately minted duplicate capabilities from preparing the same canonical OperationId twice."
   }
 }
