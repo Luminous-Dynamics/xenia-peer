@@ -334,6 +334,27 @@
         "unknown_count_prevents_prepare",
         "unknown_requires_external_reconciliation"
       ]
+    },
+    {
+      "id": "AED-034",
+      "name": "stale-admission-capability-after-attempt",
+      "expected": "CapabilityRejected",
+      "assert": [
+        "exact_snapshot_must_remain_admitted",
+        "admission_event_hash_and_sequence_match",
+        "attempted_unknown_or_terminal_state_rejected_before_gate_prepare"
+      ]
+    },
+    {
+      "id": "AED-035",
+      "name": "unrelated-wal-append-does-not-invalidate-admission-capability",
+      "expected": "CapabilityStillValid",
+      "assert": [
+        "exact_operation_snapshot_unchanged",
+        "original_admission_event_hash_unchanged",
+        "journal_head_may_advance",
+        "no_global_head_equality_requirement"
+      ]
     }
   ],
   "benchmark_matrix": {
@@ -548,6 +569,7 @@
       "attempted_or_unknown": "UNKNOWN; no automatic retry",
       "committed_observed_rejected_not_committed_reconciled": "not redispatchable; preserve operation-sequence high-water"
     },
-    "evidence_boundary": "WAL hash-chain verification is local integrity, not external rollback-resistant witness authentication"
+    "evidence_boundary": "WAL hash-chain verification is local integrity, not external rollback-resistant witness authentication",
+    "capability_revalidation": "Gate verifies the exact operation snapshot is still Admitted and the original AuthorizationAdmitted event hash/sequence remains present in the current healthy journal; unrelated operation appends do not invalidate it."
   }
 }
