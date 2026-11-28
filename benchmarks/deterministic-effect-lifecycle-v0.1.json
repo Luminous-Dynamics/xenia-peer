@@ -23,7 +23,10 @@
       "UNKNOWN retry rejection",
       "revoke-versus-begin-dispatch linearization outcomes",
       "stable operation identity context binding",
-      "transport acceptance distinct from peer receipt and application observation"
+      "transport acceptance distinct from peer receipt and application observation",
+      "model-level append versus sync fault separation",
+      "fail-closed replay on injected torn journal tail",
+      "effect invocation only after successful Attempted sync"
     ],
     "does_not_qualify": [
       "production WAL durability or fsync semantics",
@@ -32,7 +35,9 @@
       "filesystem corruption, torn writes, ENOSPC or sync errors",
       "process or VM snapshot rollback resistance",
       "real throughput, tail latency or hardware performance",
-      "end-to-end Xenia integration"
+      "end-to-end Xenia integration",
+      "actual filesystem or block-device atomicity guarantees",
+      "power-loss persistence semantics of any production filesystem"
     ]
   },
   "scenarios": [
@@ -164,6 +169,53 @@
       "assert": [
         "terminal_observation_replayed"
       ]
+    },
+    {
+      "id": "DFX-016",
+      "name": "wal-admission-append-failure",
+      "expected": "NoAdmission",
+      "assert": [
+        "no_effect_invocation",
+        "no_durable_record"
+      ]
+    },
+    {
+      "id": "DFX-017",
+      "name": "attempt-sync-fails-before-durable-commit",
+      "expected": "RecoveredUnattempted",
+      "assert": [
+        "no_effect_invocation",
+        "pending_attempt_discarded_on_crash",
+        "same_id_may_resume_after_fresh_authority_check"
+      ]
+    },
+    {
+      "id": "DFX-018",
+      "name": "attempt-sync-errors-after-durable-commit",
+      "expected": "ConservativeUnknown",
+      "assert": [
+        "no_effect_invocation",
+        "durable_attempt_replayed",
+        "automatic_retry_blocked"
+      ]
+    },
+    {
+      "id": "DFX-019",
+      "name": "attempt-sync-success-precedes-effect-invocation",
+      "expected": "EffectMayBeInvoked",
+      "assert": [
+        "durable_attempt_before_effect",
+        "crash_after_invocation_recovers_unknown"
+      ]
+    },
+    {
+      "id": "DFX-020",
+      "name": "torn-or-corrupt-wal-tail",
+      "expected": "FailClosed",
+      "assert": [
+        "no_mutation_capability",
+        "journal_replay_rejected"
+      ]
     }
   ],
   "campaign": {
@@ -202,7 +254,11 @@
     "unique_transition_edges_covered",
     "time_to_replay_known_counterexample",
     "first_violated_invariant",
-    "model_runtime_cpu_time"
+    "model_runtime_cpu_time",
+    "append_failure_schedules",
+    "sync_failure_before_commit_schedules",
+    "sync_failure_after_commit_schedules",
+    "corrupt_tail_rejections"
   ],
   "measurement_policy": {
     "status_until_executed": "preregistered_unmeasured",
@@ -216,5 +272,16 @@
     "xenia-peer#545: live effect-owner integration",
     "xenia-peer#552: independent WAL head witness semantics",
     "xenia-peer#553: canonical Mycelix checkpoint interop"
+  ],
+  "does_not_qualify": [
+    "production WAL durability or fsync semantics",
+    "production dispatch-gate correctness",
+    "network or QUIC behavior",
+    "filesystem corruption, torn writes, ENOSPC or sync errors",
+    "process or VM snapshot rollback resistance",
+    "real throughput, tail latency or hardware performance",
+    "end-to-end Xenia integration",
+    "actual filesystem or block-device atomicity guarantees",
+    "power-loss persistence semantics of any production filesystem"
   ]
 }
