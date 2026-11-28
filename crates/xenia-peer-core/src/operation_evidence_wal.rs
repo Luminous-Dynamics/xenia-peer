@@ -438,6 +438,7 @@ pub struct VerifiedOperationJournalProjection {
     session_fingerprint: [u8; 32],
     journal_head: DurableOperationJournalHead,
     snapshots: Vec<OperationSnapshot>,
+    events: Vec<OperationEvidenceEvent>,
 }
 
 impl VerifiedOperationJournalProjection {
@@ -454,6 +455,11 @@ impl VerifiedOperationJournalProjection {
     /// All payload-free operation snapshots, ordered by operation sequence.
     pub fn snapshots(&self) -> &[OperationSnapshot] {
         &self.snapshots
+    }
+
+    /// Fully verified payload-free WAL events, ordered by journal sequence.
+    pub fn events(&self) -> &[OperationEvidenceEvent] {
+        &self.events
     }
 }
 
@@ -900,6 +906,7 @@ impl DurableOperationEvidenceJournal {
             session_fingerprint: self.session_fingerprint,
             journal_head,
             snapshots,
+            events: self.ledger.events().to_vec(),
         })
     }
 
