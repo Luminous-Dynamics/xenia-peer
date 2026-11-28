@@ -122,6 +122,16 @@ References:
 - The Update Framework specification: https://theupdateframework.github.io/specification/latest/
 - RFC 9162, Certificate Transparency v2: https://www.rfc-editor.org/rfc/rfc9162
 
+## A3 independent-witness effect boundary
+
+The reference model now includes an independent A3 state machine matching the design in [issue #561](https://github.com/Luminous-Dynamics/xenia-peer/issues/561) and draft PR [#562](https://github.com/Luminous-Dynamics/xenia-peer/pull/562).
+
+It distinguishes a locally durable `Attempted` record from an Attempted record that is included in an independently CAS-accepted journal-head checkpoint. The model rejects owner invocation when the witness is unavailable, when the attempt suffix is unanchored, or when the live witness no longer validates the capability. It treats the move-only owner permit as one-shot, and tests both crash windows: after Attempted anchoring but before the owner call, and after the owner call but before a durable owner receipt. Both recover conservatively as UNKNOWN and cannot be automatically retried.
+
+The A3 schedules are DFX-026 through DFX-031. They are independent reference-model cases, not evidence that the production witness or owner adapter is deployed. The source-level counterpart is #562; it still needs exact-head CI and later live-owner integration.
+
+A3 is intentionally not applied to every stream packet. The model and future benchmarks compare A0/A1/A2/A3 on matched assurance contracts. A3 must report witness CAS and revalidation latency, evidence-complete TQOT, false-success and duplicate-effect counts, UNKNOWN age and reconciliation latency. Raw operations/s remains a separate measure.
+
 ## Path to a field-leading qualification system
 
 The paradigm shift is to evaluate Xenia as an **evidence-carrying effect execution system**, not merely as a secure remote-session stack. The product should be able to answer, for every protected action: who authorized it, which exact identity was admitted, whether the attempt barrier was durably crossed, which component actually owned the effect, what that owner can prove, what was observed remotely, what remains unknown, and which independent checkpoint prevents silent history rollback.
