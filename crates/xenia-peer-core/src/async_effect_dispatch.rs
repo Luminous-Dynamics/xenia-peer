@@ -35,7 +35,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::m1_session::M1Permission;
 use crate::operation_evidence::{
-    OperationDirection as EvidenceDirection, OperationSnapshot, OperationState as EvidenceState,
+    OperationDirection as EvidenceDirection, OperationId, OperationSnapshot,
+    OperationState as EvidenceState,
 };
 use crate::operation_evidence_wal::{
     VerifiedAdmittedOperation, VerifiedOperationJournalProjection,
@@ -63,7 +64,7 @@ pub enum DispatchDirection {
 pub struct DispatchRequest {
     /// Exact stable operation identity minted and durably persisted by the WAL.
     /// The dispatch gate preserves these 16 bytes unchanged; it does not derive a second ID.
-    pub operation_id: [u8; 16],
+    pub operation_id: OperationId,
     /// Strictly increasing per-session sequence; never reset across rekey/regrant.
     pub operation_sequence: u64,
     /// Authenticated session fingerprint.
@@ -126,7 +127,7 @@ pub enum TransportDispatchOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DispatchReceipt {
     /// Original operation identity.
-    pub operation_id: [u8; 16],
+    pub operation_id: OperationId,
     /// Authenticated session fingerprint.
     pub session_fingerprint: [u8; 32],
     /// Permission lane bound to the operation.
@@ -284,7 +285,7 @@ pub struct DispatchRevocationReceipt {
     ///
     /// These operations may finish after this receipt. They are not silently
     /// cancelled or reclassified as not dispatched.
-    pub in_flight_operations: Vec<[u8; 16]>,
+    pub in_flight_operations: Vec<OperationId>,
 }
 
 /// Receipt for reactivation after externally verified new consent/authority.
@@ -451,12 +452,12 @@ struct DispatchInner {
     authority_epoch: u64,
     last_admitted_sequence: Option<u64>,
     phase: GatePhase,
-    operations: HashMap<[u8; 16], OperationRecord>,
+    operations: HashMap<OperationId, OperationRecord>,
     prepared_count: usize,
     in_flight_count: usize,
     unknown_count: usize,
-    recent_reconciliations: HashMap<[u8; 16], DispatchReconciliationReceipt>,
-    reconciliation_order: VecDeque<[u8; 16]>,
+    recent_reconciliations: HashMap<OperationId, DispatchReconciliationReceipt>,
+    reconciliation_order: VecDeque<OperationId>,
     accepted_total: usize,
     cancelled_before_dispatch_total: usize,
     reconciled_total: usize,
@@ -1000,7 +1001,7 @@ pub fn derive_dispatch_operation_id(
     direction: DispatchDirection,
     operation_sequence: u64,
     context_digest: [u8; 32],
-) -> [u8; 16] {
+) -> OperationId {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"XENIA-ASYNC-DISPATCH-OPERATION-V1\0");
     hasher.update(&session_fingerprint);
@@ -1011,7 +1012,7 @@ pub fn derive_dispatch_operation_id(
     let digest = hasher.finalize();
     let mut operation_id = [0; 16];
     operation_id.copy_from_slice(&digest.as_bytes()[..16]);
-    operation_id
+    OperationId(operation_id)
 }
 
 fn dispatch_request_from_snapshot(
@@ -1026,7 +1027,7 @@ fn dispatch_request_from_snapshot(
         EvidenceDirection::ViewerToHost => DispatchDirection::ViewerToHost,
     };
     Ok(DispatchRequest {
-        operation_id: snapshot.operation_id.0,
+        operation_id: snapshot.operation_id,
         operation_sequence: snapshot.operation_sequence,
         session_fingerprint: snapshot.context.session_fingerprint,
         lane: snapshot.context.lane,
@@ -1052,7 +1053,7 @@ fn dispatch_permission_tag(permission: M1Permission) -> u8 {
 fn abandoned_guard_digest(request: &DispatchRequest) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"XENIA-ASYNC-DISPATCH-GUARD-DROPPED-V1\0");
-    hasher.update(&request.operation_id);
+    hasher.update(&request.operation_id.0);
     hasher.update(&request.session_fingerprint);
     hasher.update(&request.context_digest);
     hasher.update(&request.authority_epoch.to_le_bytes());
@@ -1157,11 +1158,11 @@ mod tests {
         let verified = journal.verified_admission(operation_id).unwrap();
         let gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
         let permit = gate.prepare_after_verified_admission(verified).unwrap();
-        assert_eq!(permit.request.operation_id, operation_id.0);
+        assert_eq!(permit.request.operation_id, operation_id);
 
         let guard = gate.begin_dispatch(permit).unwrap();
         let receipt = guard.accepted_by_transport([0x52; 32]).unwrap();
-        assert_eq!(receipt.operation_id, operation_id.0);
+        assert_eq!(receipt.operation_id, operation_id);
         assert_ne!(
             receipt.operation_id,
             derive_dispatch_operation_id(
