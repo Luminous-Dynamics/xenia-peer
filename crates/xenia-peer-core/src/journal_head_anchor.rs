@@ -203,6 +203,95 @@ impl VerifiedAttemptedOperation {
     }
 }
 
+/// Move-only capability handed to an A3 effect owner after the exact
+/// Attempted record has been externally anchored and revalidated. The owner
+/// adapter MUST accept this value by move and MUST NOT retain/replay it.
+#[derive(Debug)]
+pub struct A3EffectOwnerPermit {
+    snapshot: OperationSnapshot,
+    attempt_event_sequence: u64,
+    attempt_event_hash: [u8; 32],
+    attempt_evidence_digest: [u8; 32],
+    checkpoint: JournalHeadCheckpoint,
+}
+
+impl A3EffectOwnerPermit {
+    /// The exact canonical WAL operation to be applied by the owner.
+    pub fn snapshot(&self) -> OperationSnapshot {
+        self.snapshot
+    }
+
+    /// The exact durable Attempted event bound into the permit.
+    pub fn attempt_event(&self) -> (u64, [u8; 32]) {
+        (self.attempt_event_sequence, self.attempt_event_hash)
+    }
+
+    /// The witness generation accepted before this permit was minted.
+    pub fn witness_generation(&self) -> u64 {
+        self.checkpoint.generation
+    }
+
+    /// The complete checkpoint that includes the Attempted event.
+    pub fn checkpoint(&self) -> JournalHeadCheckpoint {
+        self.checkpoint
+    }
+}
+
+/// Effect-owner adapter boundary for A3 operations.
+///
+/// Implementations receive the permit by value, should use the canonical
+/// OperationId as their durable idempotency key, and must return an
+/// owner-issued receipt. A transport acknowledgement or this trait's local
+/// return is not automatically an independent application-observation proof.
+pub trait A3EffectOwner {
+    /// Owner-issued payload-free receipt type.
+    type Receipt;
+    /// Owner API error type.
+    type Error;
+
+    /// Invoke the actual protected effect once, consuming its move-only permit.
+    fn invoke_once(
+        &mut self,
+        permit: A3EffectOwnerPermit,
+    ) -> Result<Self::Receipt, Self::Error>;
+}
+
+/// Error boundary for an A3 owner invocation.
+#[derive(Debug)]
+pub enum A3EffectInvocationError<E> {
+    /// The anchored Attempted capability failed validation.
+    Anchor(JournalHeadAnchorError),
+    /// The actual effect owner returned an error. Unless the owner proves
+    /// NotCommitted, the caller must persist UNKNOWN and never auto-retry.
+    Owner(E),
+}
+
+/// Revalidate and consume an anchored Attempted capability immediately before
+/// invoking the A3 effect owner. The closure boundary is deliberately narrow:
+/// no transport await or unrelated work should occur between validation and
+/// the owner's actual commit API.
+pub fn invoke_a3_effect_once<W, O>(
+    journal: &DurableOperationEvidenceJournal,
+    witness: &W,
+    capability: VerifiedAttemptedOperation,
+    owner: &mut O,
+) -> Result<O::Receipt, A3EffectInvocationError<O::Error>>
+where
+    W: JournalHeadWitness,
+    O: A3EffectOwner,
+{
+    validate_attempted_operation(journal, witness, &capability)
+        .map_err(A3EffectInvocationError::Anchor)?;
+    let permit = A3EffectOwnerPermit {
+        snapshot: capability.snapshot,
+        attempt_event_sequence: capability.attempt_event_sequence,
+        attempt_event_hash: capability.attempt_event_hash,
+        attempt_evidence_digest: capability.attempt_evidence_digest,
+        checkpoint: capability.checkpoint,
+    };
+    owner.invoke_once(permit).map_err(A3EffectInvocationError::Owner)
+}
+
 /// Verify a local journal against its independent checkpoint.
 ///
 /// A first-use journal may be initialized automatically only while empty. A
@@ -409,8 +498,9 @@ pub fn anchor_attempted_operation<W: JournalHeadWitness>(
 /// consumes it. Later unrelated WAL appends are accepted only if they extend
 /// the exact witness-anchored prefix. The target operation must still be in
 /// Attempted state and the original Attempted event must be unchanged.
-pub fn validate_attempted_operation(
+pub fn validate_attempted_operation<W: JournalHeadWitness>(
     journal: &DurableOperationEvidenceJournal,
+    witness: &W,
     capability: &VerifiedAttemptedOperation,
 ) -> Result<(), JournalHeadAnchorError> {
     let operation_id = capability.snapshot.operation_id;
@@ -420,6 +510,17 @@ pub fn validate_attempted_operation(
         return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
     }
     journal.verify_anchor_prefix(&capability.checkpoint.head)?;
+    let current_witness = witness
+        .load(capability.snapshot.context.session_fingerprint)?
+        .ok_or(JournalHeadAnchorError::MissingCheckpointForNonemptyJournal {
+            recovered_sequence: journal.journal_sequence(),
+        })?;
+    if current_witness.generation < capability.checkpoint.generation
+        || current_witness.head.journal_sequence < capability.checkpoint.head.journal_sequence
+    {
+        return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
+    }
+    journal.verify_anchor_prefix(&current_witness.head)?;
     let current = journal.snapshot(operation_id)?;
     if current != capability.snapshot || current.state != OperationState::Attempted {
         return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
@@ -707,7 +808,7 @@ mod tests {
         assert_eq!(attempted.snapshot().operation_id, operation_id);
         assert_eq!(attempted.snapshot().state, OperationState::Attempted);
         assert_eq!(attempted.checkpoint().head, journal.head_candidate());
-        assert!(validate_attempted_operation(&journal, &attempted).is_ok());
+        assert!(validate_attempted_operation(&journal, &witness, &attempted).is_ok());
 
         let (status, checkpoint) = verify_journal_head(&journal, &witness)
             .unwrap_or_else(|error| panic!("anchored head verify failed: {error:?}"));
@@ -743,7 +844,7 @@ mod tests {
 
         journal.mark_unknown(operation_id, 3, [0x85; 32]).unwrap();
         assert!(matches!(
-            validate_attempted_operation(&journal, &attempted),
+            validate_attempted_operation(&journal, &witness, &attempted),
             Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id: id })
                 if id == operation_id
         ));
