@@ -34,6 +34,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::m1_session::M1Permission;
+use crate::operation_evidence::{
+    OperationDirection as EvidenceDirection, OperationSnapshot, OperationState as EvidenceState,
+};
+use crate::operation_evidence_wal::{
+    VerifiedAdmittedOperation, VerifiedOperationJournalProjection,
+};
 
 /// Maximum number of prepared/in-flight/unknown dispatches retained at once.
 pub const MAX_OUTSTANDING_ASYNC_DISPATCHES: usize = 4_096;
@@ -55,7 +61,8 @@ pub enum DispatchDirection {
 /// Payload-redacted identity of one logical transport dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DispatchRequest {
-    /// Stable operation identity derived from the authenticated session and operation sequence.
+    /// Exact stable operation identity minted and durably persisted by the WAL.
+    /// The dispatch gate preserves these 16 bytes unchanged; it does not derive a second ID.
     pub operation_id: [u8; 16],
     /// Strictly increasing per-session sequence; never reset across rekey/regrant.
     pub operation_sequence: u64,
@@ -475,10 +482,11 @@ impl TransportDispatchGate {
         session_fingerprint: [u8; 32],
         authority_epoch: u64,
     ) -> Result<Self, DispatchGateError> {
-        Self::restore(
+        Self::restore_inner(
             session_fingerprint,
             authority_epoch,
             DispatchRecoveryState::default(),
+            false,
         )
     }
 
@@ -488,10 +496,11 @@ impl TransportDispatchGate {
     /// Every Attempted operation without a durable terminal owner result must
     /// be supplied as unresolved UNKNOWN. The durable journal, not this
     /// in-memory gate, remains the source of truth for the projection.
-    pub fn restore(
+    fn restore_inner(
         session_fingerprint: [u8; 32],
         authority_epoch: u64,
         recovery: DispatchRecoveryState,
+        require_derived_identity: bool,
     ) -> Result<Self, DispatchGateError> {
         let last_admitted_sequence = recovery.last_admitted_sequence;
         let mut operations = HashMap::new();
@@ -504,14 +513,15 @@ impl TransportDispatchGate {
                 || request.authority_epoch > authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
-                || request.operation_id != derive_dispatch_operation_id(
-                    request.session_fingerprint,
-                    request.authority_epoch,
-                    request.lane,
-                    request.direction,
-                    request.operation_sequence,
-                    request.context_digest,
-                )
+                || (require_derived_identity
+                    && request.operation_id != derive_dispatch_operation_id(
+                        request.session_fingerprint,
+                        request.authority_epoch,
+                        request.lane,
+                        request.direction,
+                        request.operation_sequence,
+                        request.context_digest,
+                    ))
                 || operations.len() >= MAX_OUTSTANDING_ASYNC_DISPATCHES
             {
                 return Err(DispatchGateError::InvalidRecoveryState);
@@ -538,14 +548,15 @@ impl TransportDispatchGate {
                 || request.authority_epoch != authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
-                || request.operation_id != derive_dispatch_operation_id(
-                    request.session_fingerprint,
-                    request.authority_epoch,
-                    request.lane,
-                    request.direction,
-                    request.operation_sequence,
-                    request.context_digest,
-                )
+                || (require_derived_identity
+                    && request.operation_id != derive_dispatch_operation_id(
+                        request.session_fingerprint,
+                        request.authority_epoch,
+                        request.lane,
+                        request.direction,
+                        request.operation_sequence,
+                        request.context_digest,
+                    ))
                 || operations.len() >= MAX_OUTSTANDING_ASYNC_DISPATCHES
             {
                 return Err(DispatchGateError::InvalidRecoveryState);
@@ -590,9 +601,106 @@ impl TransportDispatchGate {
         })
     }
 
-    /// Reserve one stable operation ID after the caller has independently
-    /// verified authority, consent, lane, direction and operation context.
+    /// Test-only compatibility surface for isolated gate unit tests. Production
+    /// restoration must use a complete VerifiedOperationJournalProjection.
+    #[cfg(test)]
+    pub fn restore(
+        session_fingerprint: [u8; 32],
+        authority_epoch: u64,
+        recovery: DispatchRecoveryState,
+    ) -> Result<Self, DispatchGateError> {
+        Self::restore_inner(session_fingerprint, authority_epoch, recovery, true)
+    }
+
+    /// Restore the dispatch gate from a complete, integrity-verified WAL
+    /// projection. The WAL's OperationIds are copied unchanged.
+    pub fn restore_from_verified_projection(
+        session_fingerprint: [u8; 32],
+        authority_epoch: u64,
+        projection: VerifiedOperationJournalProjection,
+    ) -> Result<Self, DispatchGateError> {
+        if projection.session_fingerprint() != session_fingerprint {
+            return Err(DispatchGateError::SessionMismatch);
+        }
+        let head = projection.journal_head();
+        let mut recovery = DispatchRecoveryState {
+            last_admitted_sequence: head.last_operation_sequence,
+            ..DispatchRecoveryState::default()
+        };
+        for snapshot in projection.snapshots() {
+            let request = dispatch_request_from_snapshot(*snapshot)?;
+            match snapshot.state {
+                EvidenceState::Admitted => {
+                    if request.authority_epoch != authority_epoch {
+                        return Err(DispatchGateError::AuthorityEpochMismatch {
+                            current: authority_epoch,
+                            requested: request.authority_epoch,
+                        });
+                    }
+                    recovery.unattempted.push(RecoveredUnattemptedDispatch { request });
+                }
+                EvidenceState::Attempted | EvidenceState::Unknown => {
+                    let evidence_digest = projection
+                        .events()
+                        .iter()
+                        .rev()
+                        .find(|event| event.operation_id == snapshot.operation_id)
+                        .map(|event| event.evidence_digest)
+                        .ok_or(DispatchGateError::InvalidRecoveryState)?;
+                    recovery.unresolved_unknowns.push(RecoveredUnknownDispatch {
+                        request,
+                        evidence_digest,
+                    });
+                }
+                EvidenceState::Committed
+                | EvidenceState::Observed
+                | EvidenceState::Rejected
+                | EvidenceState::NotCommitted
+                | EvidenceState::ReconciledNotCommitted
+                | EvidenceState::ReconciledCommitted
+                | EvidenceState::ReconciledObserved => {
+                    // Terminal/non-dispatchable states consume their sequence
+                    // but must never recreate a dispatch permit.
+                }
+            }
+        }
+        Self::restore_inner(session_fingerprint, authority_epoch, recovery, false)
+    }
+
+    /// Test-only raw-request surface retained for the gate's isolated unit
+    /// tests. Production callers must obtain a durable WAL admission token.
+    #[cfg(test)]
     pub fn prepare_after_admission(
+        &self,
+        request: DispatchRequest,
+    ) -> Result<DispatchPermit, DispatchGateError> {
+        let expected = derive_dispatch_operation_id(
+            request.session_fingerprint,
+            request.authority_epoch,
+            request.lane,
+            request.direction,
+            request.operation_sequence,
+            request.context_digest,
+        );
+        if request.operation_id != expected {
+            return Err(DispatchGateError::OperationIdentityMismatch);
+        }
+        self.prepare_request(request)
+    }
+
+    /// Reserve a one-shot dispatch permit from an opaque WAL-backed admission.
+    /// The exact persisted operation ID is preserved; the gate only revalidates
+    /// the current session, authority epoch, sequence and outstanding UNKNOWN
+    /// barrier.
+    pub fn prepare_after_verified_admission(
+        &self,
+        admission: VerifiedAdmittedOperation,
+    ) -> Result<DispatchPermit, DispatchGateError> {
+        let request = dispatch_request_from_snapshot(admission.snapshot())?;
+        self.prepare_request(request)
+    }
+
+    fn prepare_request(
         &self,
         request: DispatchRequest,
     ) -> Result<DispatchPermit, DispatchGateError> {
@@ -611,17 +719,6 @@ impl TransportDispatchGate {
         }
         if inner.unknown_count > 0 {
             return Err(DispatchGateError::UnknownOutcomeOutstanding);
-        }
-        let expected_operation_id = derive_dispatch_operation_id(
-            request.session_fingerprint,
-            request.authority_epoch,
-            request.lane,
-            request.direction,
-            request.operation_sequence,
-            request.context_digest,
-        );
-        if request.operation_id != expected_operation_id {
-            return Err(DispatchGateError::OperationIdentityMismatch);
         }
         if let Some(record) = inner.operations.get_mut(&request.operation_id) {
             if record.request == request
@@ -892,9 +989,10 @@ impl TransportDispatchGate {
     }
 }
 
-/// Derive the stable operation ID from a monotonic session sequence and
-/// the exact authenticated operation context. The sequence must not reset
-/// across rekey or regrant. Long-term duplicate history remains the WAL's job.
+/// Test-only deterministic identity used by the isolated dispatch-gate
+/// model. Production dispatch IDs come from the durable WAL and are never
+/// regenerated by this module.
+#[cfg(test)]
 pub fn derive_dispatch_operation_id(
     session_fingerprint: [u8; 32],
     authority_epoch: u64,
@@ -914,6 +1012,28 @@ pub fn derive_dispatch_operation_id(
     let mut operation_id = [0; 16];
     operation_id.copy_from_slice(&digest.as_bytes()[..16]);
     operation_id
+}
+
+fn dispatch_request_from_snapshot(
+    snapshot: OperationSnapshot,
+) -> Result<DispatchRequest, DispatchGateError> {
+    let authority_epoch = snapshot
+        .context
+        .authority_epoch
+        .ok_or(DispatchGateError::InvalidRecoveryState)?;
+    let direction = match snapshot.context.direction {
+        EvidenceDirection::HostToViewer => DispatchDirection::HostToViewer,
+        EvidenceDirection::ViewerToHost => DispatchDirection::ViewerToHost,
+    };
+    Ok(DispatchRequest {
+        operation_id: snapshot.operation_id.0,
+        operation_sequence: snapshot.operation_sequence,
+        session_fingerprint: snapshot.context.session_fingerprint,
+        lane: snapshot.context.lane,
+        direction,
+        context_digest: snapshot.context.digest(),
+        authority_epoch,
+    })
 }
 
 fn dispatch_permission_tag(permission: M1Permission) -> u8 {
