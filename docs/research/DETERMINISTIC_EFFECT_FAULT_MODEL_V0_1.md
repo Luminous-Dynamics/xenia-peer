@@ -59,6 +59,9 @@ The initial campaign covers:
 
 - crash after admission but before attempt;
 - crash after attempt but before owner outcome;
+- crash after durable owner acceptance but before peer receipt;
+- crash after peer receipt but before application observation;
+- crash after application observation;
 - retry of UNKNOWN;
 - both revoke/begin-dispatch orders;
 - an already admitted in-flight operation resolving after revocation;
