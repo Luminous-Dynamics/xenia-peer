@@ -328,7 +328,15 @@
       "revoke_latency_vs_outstanding_count",
       "gate_cpu_per_operation",
       "bytes_per_outstanding_operation",
-      "memory_growth_over_10m_completed_operations"
+      "memory_growth_over_10m_completed_operations",
+      "tier_qualified_outcome_throughput_by_assurance_tier",
+      "false_success_rate",
+      "duplicate_effect_rate",
+      "unknown_fraction_and_age_p50_p95_p99",
+      "reconciliation_latency_p95_p99",
+      "evidence_bytes_per_qualified_outcome",
+      "cpu_per_qualified_outcome",
+      "durability_and_checkpoint_latency_overhead"
     ]
   },
   "provisional_targets_not_results": {
@@ -399,5 +407,79 @@
         "deterministic replay"
       ]
     }
+  },
+  "tier_qualified_outcome_benchmark": {
+    "status": "preregistered_unmeasured",
+    "definition": "operations reaching the evidence-complete terminal outcome required by their declared assurance tier divided by wall-clock time",
+    "report_alongside_raw_transport_throughput": true,
+    "tiers": {
+      "A0_ephemeral_stream": {
+        "workload": [
+          "video_frame",
+          "audio_frame",
+          "telemetry_sample"
+        ],
+        "completion_evidence": [
+          "local_transport_acceptance",
+          "receiver_decode_or_playback_only_when_measured"
+        ],
+        "per_operation_durable_wal_required": false
+      },
+      "A1_reversible_interaction": {
+        "workload": [
+          "semantic_input_batch",
+          "reversible_ui_action"
+        ],
+        "completion_evidence": [
+          "durable_or_bounded_admission_policy",
+          "local_effect_owner_receipt"
+        ],
+        "target_application_consumption_inferred": false
+      },
+      "A2_state_changing": {
+        "workload": [
+          "clipboard_mutation",
+          "file_publication",
+          "session_configuration",
+          "bounded_local_command"
+        ],
+        "completion_evidence": [
+          "durable_admission",
+          "durable_attempt_before_effect",
+          "owner_commit_or_not_committed_receipt",
+          "dedupe_record_or_reconciliation_contract"
+        ]
+      },
+      "A3_irreversible_high_impact": {
+        "workload": [
+          "privileged_or_irreversible_effect"
+        ],
+        "completion_evidence": [
+          "A2_evidence",
+          "independent_authenticated_receipt",
+          "external_monotonic_checkpoint",
+          "human_resolution_for_unknown"
+        ]
+      }
+    },
+    "correctness_targets": {
+      "false_success_rate": 0,
+      "duplicate_effect_rate": 0,
+      "unknown_automatic_retry_rate": 0
+    },
+    "comparison_rules": [
+      "compare only equivalent effect-owner boundaries and assurance tiers",
+      "never compare simulated model transitions/s against production TQOT",
+      "report raw transport throughput separately from evidence-complete outcomes",
+      "include false-positive UNKNOWN rate to expose excessive conservatism as well as false success"
+    ],
+    "additional_metrics": [
+      "unknown_fraction",
+      "unknown_age_distribution",
+      "reconciliation_latency",
+      "evidence_bytes_per_operation",
+      "cpu_per_qualified_outcome",
+      "durability_latency_overhead"
+    ]
   }
 }
