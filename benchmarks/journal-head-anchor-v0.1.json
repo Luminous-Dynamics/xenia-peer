@@ -259,6 +259,17 @@
         "no_new_attempt_capability_minted",
         "unanchored_unknown_suffix_not_auto_promoted"
       ]
+    },
+    {
+      "id": "JHA-034",
+      "name": "revocation-after-attempt-anchor-before-owner-commit",
+      "expected": "OwnerNotCommitted",
+      "assert": [
+        "capability_binds_admission_authority_epoch",
+        "owner_checks_current_epoch_at_linearization_point",
+        "revocation_wins_means_zero_effect_calls",
+        "witness_anchor_is_not_a_revocation_lock"
+      ]
     }
   ],
   "benchmarks": {
@@ -295,7 +306,9 @@
       "a3_tqot_evidence_complete_effects_per_second",
       "owner_invocations_without_anchored_attempt_count",
       "a3_capability_revalidation_after_sibling_suffix_latency_us",
-      "same_generation_witness_equivocation_rejection_count"
+      "same_generation_witness_equivocation_rejection_count",
+      "a3_revocation_to_owner_linearization_race_rejections",
+      "owner_commit_after_revocation_count"
     ],
     "anchor_modes": [
       "per-operation-witness-cas-before-effect",
@@ -337,6 +350,7 @@
     "No live A3 effect owner is wired by this research branch.",
     "An A3 capability remains valid after a later higher-generation witness checkpoint only when the new checkpoint is an exact prefix of the same local WAL chain and the target operation remains in Attempted state.",
     "The same witness generation must never refer to two different heads; same-generation equivocation fails closed.",
-    "An anchored Attempted operation interrupted before a durable owner result recovers as UNKNOWN; the witness checkpoint does not authorize replaying the effect."
+    "An anchored Attempted operation interrupted before a durable owner result recovers as UNKNOWN; the witness checkpoint does not authorize replaying the effect.",
+    "Witness-anchored Attempted evidence does not serialize revocation with the external owner commit; the owner adapter must enforce the exact authority epoch at its local linearization point."
   ]
 }
