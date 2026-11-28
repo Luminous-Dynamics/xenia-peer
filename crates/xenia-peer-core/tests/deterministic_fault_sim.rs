@@ -433,6 +433,49 @@ struct SeededReport {
     trace: Vec<(u64, u64, SimEvent, Result<(), SimError>)>,
 }
 
+fn render_replay_artifact(
+    seed: u64,
+    report: &SeededReport,
+    first_violated_invariant: &str,
+) -> String {
+    let commit = std::env::var("GITHUB_SHA")
+        .or_else(|_| std::env::var("XENIA_TEST_COMMIT"))
+        .unwrap_or_else(|_| "unknown-set-XENIA_TEST_COMMIT".to_owned());
+    let mut artifact = String::new();
+    artifact.push_str("schema=xenia-effect-lifecycle-replay-v1\n");
+    artifact.push_str(&format!("commit={commit}\n"));
+    artifact.push_str(&format!("seed={seed}\n"));
+    artifact.push_str("initial_state=authority_epoch:1\n");
+    artifact.push_str("operation_id=0x58454e49410000000000000000000001\n");
+    artifact.push_str("context_digest=0xa5_repeated_32_bytes\n");
+    artifact.push_str(&format!(
+        "first_violated_invariant={first_violated_invariant}\n"
+    ));
+    for (tick, order, event, result) in &report.trace {
+        artifact.push_str(&format!(
+            "event[{order}] tick={tick} event={event:?} result={result:?}\n"
+        ));
+    }
+    artifact.push_str(&format!("final_state={:?}\n", report.summary));
+    artifact
+}
+
+#[test]
+fn replay_artifact_carries_commit_seed_initial_state_schedule_and_invariant() {
+    let seed = 17;
+    let report = run_seeded_trace(seed);
+    let artifact = render_replay_artifact(seed, &report, "test-invariant");
+
+    assert!(artifact.contains("schema=xenia-effect-lifecycle-replay-v1"));
+    assert!(artifact.contains("commit="));
+    assert!(artifact.contains("seed=17"));
+    assert!(artifact.contains("initial_state=authority_epoch:1"));
+    assert!(artifact.contains("operation_id="));
+    assert!(artifact.contains("first_violated_invariant=test-invariant"));
+    assert!(artifact.contains("event[0]"));
+    assert!(artifact.contains("final_state="));
+}
+
 fn run_seeded_trace(seed: u64) -> SeededReport {
     let id = OperationId(0x5845_4e49_4100_0000_0000_0000_0000_0001);
     let mut random_state = seed ^ 0x9E37_79B9_7F4A_7C15;
@@ -878,7 +921,16 @@ fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
     for seed in 0..1_024 {
         let first = run_seeded_trace(seed);
         let replay = run_seeded_trace(seed);
-        assert_eq!(first, replay, "seed {seed} did not replay exactly");
+        let artifact = render_replay_artifact(
+            seed,
+            &first,
+            "seeded_trace_replay_and_lifecycle_invariants",
+        );
+        assert_eq!(
+            first,
+            replay,
+            "seed {seed} did not replay exactly; replay artifact:\n{artifact}"
+        );
 
         match first.summary.stage {
             Some(Stage::Unknown) => {
