@@ -412,6 +412,8 @@ pub struct DurableOperationJournalHead {
 pub struct VerifiedAdmittedOperation {
     snapshot: OperationSnapshot,
     journal_head: DurableOperationJournalHead,
+    admission_event_sequence: u64,
+    admission_event_hash: [u8; 32],
 }
 
 impl VerifiedAdmittedOperation {
@@ -834,6 +836,50 @@ impl DurableOperationEvidenceJournal {
         self.apply_or_poison(result)
     }
 
+    /// Revalidate that a previously minted admission capability is still
+    /// current in this journal. The exact snapshot must remain Admitted and
+    /// the original AuthorizationAdmitted event hash/sequence must still exist.
+    /// Unrelated journal appends do not invalidate the capability.
+    pub fn validate_verified_admission(
+        &self,
+        capability: &VerifiedAdmittedOperation,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if !self.ledger.verify_chain()
+            || capability.journal_head.session_fingerprint != self.session_fingerprint
+            || capability.journal_head.clock_domain != self.clock_domain
+            || self.journal_sequence < capability.journal_head.journal_sequence
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        let current = self.ledger.snapshot(capability.snapshot.operation_id)?;
+        if current != capability.snapshot || current.state != OperationState::Admitted {
+            return Err(DurableOperationJournalError::Operation(
+                OperationEvidenceError::InvalidTransition {
+                    from: current.state,
+                    event: crate::operation_evidence::OperationEventKind::EffectAttempted,
+                },
+            ));
+        }
+        let admission_event = self
+            .ledger
+            .events()
+            .iter()
+            .find(|event| {
+                event.operation_id == capability.snapshot.operation_id
+                    && event.kind
+                        == crate::operation_evidence::OperationEventKind::AuthorizationAdmitted
+            })
+            .ok_or(DurableOperationJournalError::ReplayDivergence)?;
+        if admission_event.event_sequence != capability.admission_event_sequence
+            || admission_event.event_hash != capability.admission_event_hash
+            || admission_event.context_digest != capability.snapshot.context.digest()
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        Ok(())
+    }
+
     /// Mint a non-deserializable dispatch capability for one durably admitted
     /// operation. The operation must still be Admitted; Attempted/UNKNOWN or
     /// terminal operations cannot be turned back into dispatchable work.
@@ -865,9 +911,21 @@ impl DurableOperationEvidenceJournal {
         {
             return Err(DurableOperationJournalError::ReplayDivergence);
         }
+        let admission_event = self
+            .ledger
+            .events()
+            .iter()
+            .find(|event| {
+                event.operation_id == operation_id
+                    && event.kind
+                        == crate::operation_evidence::OperationEventKind::AuthorizationAdmitted
+            })
+            .ok_or(DurableOperationJournalError::ReplayDivergence)?;
         Ok(VerifiedAdmittedOperation {
             snapshot,
             journal_head: self.head_candidate(),
+            admission_event_sequence: admission_event.event_sequence,
+            admission_event_hash: admission_event.event_hash,
         })
     }
 
