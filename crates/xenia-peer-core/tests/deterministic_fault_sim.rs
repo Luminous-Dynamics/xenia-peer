@@ -1278,3 +1278,256 @@ fn authority_epoch_change_stales_an_unattempted_capability() {
         Err(ModelCapabilityError::StaleAuthority)
     );
 }
+
+
+// ---------------------------------------------------------------------------
+// A3 independent-witness reference model. This is separate from the production
+// journal-head capability implementation and intentionally models only the
+// owner-invocation authorization boundary.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum A3ModelOutcome {
+    Committed,
+    NotCommitted,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct A3AttemptCapability {
+    operation_id: OperationId,
+    context_digest: [u8; 32],
+    attempt_event_sequence: u64,
+    anchored_wal_sequence: u64,
+    witness_generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum A3ModelError {
+    NotAttempted,
+    WitnessUnavailable,
+    CompareAndSwapConflict,
+    StaleCapability,
+    CapabilityConsumed,
+    UnknownCannotRetry,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum A3ModelStage {
+    Admitted,
+    Attempted,
+    Unknown,
+    Committed,
+    NotCommitted,
+}
+
+struct A3WitnessModel {
+    available: bool,
+    generation: u64,
+    anchored_wal_sequence: u64,
+    anchored_operation: Option<OperationId>,
+    anchored_attempt_event: Option<u64>,
+}
+
+struct A3EffectModel {
+    operation_id: OperationId,
+    context_digest: [u8; 32],
+    stage: A3ModelStage,
+    journal_sequence: u64,
+    attempt_event_sequence: Option<u64>,
+    witness: A3WitnessModel,
+    capability_consumed: bool,
+    owner_invocations: u32,
+    owner_outcome: Option<A3ModelOutcome>,
+}
+
+impl A3EffectModel {
+    fn new(operation_id: OperationId, context_digest: [u8; 32]) -> Self {
+        Self {
+            operation_id,
+            context_digest,
+            stage: A3ModelStage::Admitted,
+            journal_sequence: 1,
+            attempt_event_sequence: None,
+            witness: A3WitnessModel {
+                available: true,
+                generation: 1,
+                anchored_wal_sequence: 0,
+                anchored_operation: None,
+                anchored_attempt_event: None,
+            },
+            capability_consumed: false,
+            owner_invocations: 0,
+            owner_outcome: None,
+        }
+    }
+
+    fn mark_attempted(&mut self) -> Result<(), A3ModelError> {
+        if self.stage != A3ModelStage::Admitted {
+            return Err(A3ModelError::NotAttempted);
+        }
+        self.journal_sequence += 1;
+        self.attempt_event_sequence = Some(self.journal_sequence);
+        self.stage = A3ModelStage::Attempted;
+        Ok(())
+    }
+
+    fn anchor_attempted(
+        &mut self,
+        expected_witness_generation: u64,
+    ) -> Result<A3AttemptCapability, A3ModelError> {
+        if self.stage != A3ModelStage::Attempted {
+            return Err(A3ModelError::NotAttempted);
+        }
+        if !self.witness.available {
+            return Err(A3ModelError::WitnessUnavailable);
+        }
+        if expected_witness_generation != self.witness.generation {
+            return Err(A3ModelError::CompareAndSwapConflict);
+        }
+        let attempt_event_sequence = self
+            .attempt_event_sequence
+            .ok_or(A3ModelError::NotAttempted)?;
+        self.witness.generation += 1;
+        self.witness.anchored_wal_sequence = self.journal_sequence;
+        self.witness.anchored_operation = Some(self.operation_id);
+        self.witness.anchored_attempt_event = Some(attempt_event_sequence);
+        Ok(A3AttemptCapability {
+            operation_id: self.operation_id,
+            context_digest: self.context_digest,
+            attempt_event_sequence,
+            anchored_wal_sequence: self.journal_sequence,
+            witness_generation: self.witness.generation,
+        })
+    }
+
+    fn append_unrelated_record(&mut self) {
+        self.journal_sequence += 1;
+    }
+
+    fn invoke_owner(
+        &mut self,
+        capability: A3AttemptCapability,
+        owner_outcome: A3ModelOutcome,
+    ) -> Result<(), A3ModelError> {
+        if !self.witness.available {
+            return Err(A3ModelError::WitnessUnavailable);
+        }
+        if self.witness.generation < capability.witness_generation
+            || self.witness.anchored_wal_sequence < capability.anchored_wal_sequence
+            || self.witness.anchored_operation != Some(capability.operation_id)
+            || self.witness.anchored_attempt_event != Some(capability.attempt_event_sequence)
+            || capability.operation_id != self.operation_id
+            || capability.context_digest != self.context_digest
+            || Some(capability.attempt_event_sequence) != self.attempt_event_sequence
+            || self.stage != A3ModelStage::Attempted
+        {
+            return Err(A3ModelError::StaleCapability);
+        }
+        if self.capability_consumed {
+            return Err(A3ModelError::CapabilityConsumed);
+        }
+        self.capability_consumed = true;
+        self.owner_invocations += 1;
+        self.owner_outcome = Some(owner_outcome);
+        self.stage = match owner_outcome {
+            A3ModelOutcome::Committed => A3ModelStage::Committed,
+            A3ModelOutcome::NotCommitted => A3ModelStage::NotCommitted,
+            A3ModelOutcome::Unknown => A3ModelStage::Unknown,
+        };
+        Ok(())
+    }
+
+    fn crash_and_reopen(&mut self) {
+        // A process restart does not restore an in-memory owner permit.
+        // Any interrupted Attempted owner boundary becomes UNKNOWN.
+        if matches!(self.stage, A3ModelStage::Attempted) {
+            self.stage = A3ModelStage::Unknown;
+        }
+        self.capability_consumed = true;
+    }
+
+    fn retry_unknown(&self) -> Result<(), A3ModelError> {
+        if self.stage == A3ModelStage::Unknown {
+            Err(A3ModelError::UnknownCannotRetry)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn a3_owner_requires_attempted_record_inside_witness_checkpoint() {
+    let mut model = A3EffectModel::new(OperationId(0xA301), [0xA3; 32]);
+    assert_eq!(
+        model.anchor_attempted(1),
+        Err(A3ModelError::NotAttempted)
+    );
+    model.mark_attempted().unwrap();
+    let capability = model.anchor_attempted(1).unwrap();
+    assert_eq!(capability.operation_id, model.operation_id);
+    assert_eq!(capability.attempt_event_sequence, 2);
+    assert_eq!(capability.anchored_wal_sequence, 2);
+    assert_eq!(model.witness.generation, 2);
+}
+
+#[test]
+fn a3_owner_is_not_invoked_when_attempt_suffix_is_unanchored() {
+    let mut model = A3EffectModel::new(OperationId(0xA302), [0xA4; 32]);
+    model.mark_attempted().unwrap();
+    model.witness.available = false;
+    let capability = model.anchor_attempted(1);
+    assert_eq!(capability, Err(A3ModelError::WitnessUnavailable));
+    assert_eq!(model.owner_invocations, 0);
+}
+
+#[test]
+fn a3_owner_revalidates_live_witness_and_invokes_once() {
+    let mut model = A3EffectModel::new(OperationId(0xA303), [0xA5; 32]);
+    model.mark_attempted().unwrap();
+    let capability = model.anchor_attempted(1).unwrap();
+    model.invoke_owner(capability, A3ModelOutcome::Committed).unwrap();
+    assert_eq!(model.owner_invocations, 1);
+    assert_eq!(model.stage, A3ModelStage::Committed);
+    assert_eq!(
+        model.invoke_owner(capability, A3ModelOutcome::Committed),
+        Err(A3ModelError::StaleCapability)
+    );
+    assert_eq!(model.owner_invocations, 1);
+}
+
+#[test]
+fn a3_owner_fails_closed_if_witness_disappears_after_capability_mint() {
+    let mut model = A3EffectModel::new(OperationId(0xA304), [0xA6; 32]);
+    model.mark_attempted().unwrap();
+    let capability = model.anchor_attempted(1).unwrap();
+    model.witness.available = false;
+    assert_eq!(
+        model.invoke_owner(capability, A3ModelOutcome::Committed),
+        Err(A3ModelError::WitnessUnavailable)
+    );
+    assert_eq!(model.owner_invocations, 0);
+}
+
+#[test]
+fn a3_crash_after_attempt_anchor_but_before_owner_recovers_unknown() {
+    let mut model = A3EffectModel::new(OperationId(0xA305), [0xA7; 32]);
+    model.mark_attempted().unwrap();
+    let _capability = model.anchor_attempted(1).unwrap();
+    model.crash_and_reopen();
+    assert_eq!(model.stage, A3ModelStage::Unknown);
+    assert_eq!(model.retry_unknown(), Err(A3ModelError::UnknownCannotRetry));
+    assert_eq!(model.owner_invocations, 0);
+}
+
+#[test]
+fn a3_crash_after_owner_call_without_receipt_recovers_unknown() {
+    let mut model = A3EffectModel::new(OperationId(0xA306), [0xA8; 32]);
+    model.mark_attempted().unwrap();
+    let capability = model.anchor_attempted(1).unwrap();
+    model.invoke_owner(capability, A3ModelOutcome::Unknown).unwrap();
+    model.crash_and_reopen();
+    assert_eq!(model.stage, A3ModelStage::Unknown);
+    assert_eq!(model.retry_unknown(), Err(A3ModelError::UnknownCannotRetry));
+    assert_eq!(model.owner_invocations, 1);
+}
