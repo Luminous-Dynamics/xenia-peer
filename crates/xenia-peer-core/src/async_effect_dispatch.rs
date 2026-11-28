@@ -1390,6 +1390,53 @@ mod tests {
     }
 
     #[test]
+    fn one_wal_capability_cannot_be_consumed_by_two_gate_instances() {
+        use crate::operation_evidence::{OperationDirection, OperationId};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x47; 32];
+        let operation_id = OperationId([0xD5; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 506).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0x86; 32],
+            )
+            .unwrap();
+
+        // Two token values may be minted while the WAL state is still
+        // Admitted, but the journal will let only one gate consume the ID.
+        let first = journal.verified_admission(operation_id).unwrap();
+        let second = journal.verified_admission(operation_id).unwrap();
+        let first_gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
+        let second_gate = TransportDispatchGate::new(session_fingerprint, 7).unwrap();
+
+        let permit = first_gate
+            .prepare_after_verified_admission(&mut journal, first)
+            .unwrap();
+        assert_eq!(
+            second_gate
+                .prepare_after_verified_admission(&mut journal, second)
+                .err(),
+            Some(DispatchGateError::DuplicateOperation)
+        );
+
+        drop(permit);
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
     fn stale_admission_capability_is_rejected_after_wal_attempt() {
         use crate::operation_evidence::{OperationDirection, OperationId};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
