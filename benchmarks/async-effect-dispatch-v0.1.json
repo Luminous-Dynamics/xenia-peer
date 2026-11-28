@@ -377,6 +377,27 @@
         "second_prepare_fails_duplicate_operation",
         "one_effect_dispatch_identity"
       ]
+    },
+    {
+      "id": "AED-038",
+      "name": "one_verified_projection_per_journal_open",
+      "expected": "SingleGateProjection",
+      "assert": [
+        "first_verified_projection_succeeds",
+        "second_projection_rejected",
+        "fresh_verified_reopen_can_issue_new_projection"
+      ]
+    },
+    {
+      "id": "AED-039",
+      "name": "one_admission_capability_consumption_across_gate_instances",
+      "expected": "OneGateOwnsOperation",
+      "assert": [
+        "separate_gate_instances_compete_for_same_wal_id",
+        "first_gate_consumption_succeeds",
+        "second_gate_consumption_rejected",
+        "no_dual_dispatch_permit"
+      ]
     }
   ],
   "benchmark_matrix": {
@@ -592,6 +613,7 @@
       "committed_observed_rejected_not_committed_reconciled": "not redispatchable; preserve operation-sequence high-water"
     },
     "evidence_boundary": "WAL hash-chain verification is local integrity, not external rollback-resistant witness authentication",
-    "capability_revalidation": "The live journal rechecks exact current operation snapshot and original AuthorizationAdmitted event sequence/hash/context; unrelated WAL appends do not invalidate it. The dispatch gate independently prevents separately minted duplicate capabilities from preparing the same canonical OperationId twice."
+    "capability_revalidation": "The live journal rechecks exact current operation snapshot and original AuthorizationAdmitted event sequence/hash/context; unrelated WAL appends do not invalidate it. The dispatch gate independently prevents separately minted duplicate capabilities from preparing the same canonical OperationId twice.",
+    "one_gate_rule": "Production TransportDispatchGate::new is unavailable; a journal instance issues one complete recovery projection. Each canonical OperationId capability is reserved by that journal when a gate successfully prepares it; a second gate cannot consume the same operation. The reservation resets only when the journal is reopened after process restart."
   }
 }
