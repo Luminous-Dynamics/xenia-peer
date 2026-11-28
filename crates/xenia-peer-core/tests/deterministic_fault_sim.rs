@@ -445,6 +445,9 @@ fn run_seeded_trace(seed: u64) -> SeededReport {
         random_state = 1;
     }
     let begin_wins = next_random(&mut random_state) & 1 == 0;
+    let owner_accepts = next_random(&mut random_state) & 1 == 0;
+    let peer_receipt_arrives = next_random(&mut random_state) & 1 == 0;
+    let application_observation_arrives = next_random(&mut random_state) & 1 == 0;
 
     let mut scheduler = Scheduler::default();
     scheduler.schedule(
@@ -461,9 +464,21 @@ fn run_seeded_trace(seed: u64) -> SeededReport {
         // begin_dispatch is the local linearization point and wins this order.
         scheduler.schedule(2, SimEvent::BeginDispatch { id });
         scheduler.schedule(2, SimEvent::Revoke { next_epoch: 2 });
-        scheduler.schedule(3, SimEvent::PartialWrite { id });
-        scheduler.schedule(4, SimEvent::CrashRestart);
-        scheduler.schedule(5, SimEvent::Retry { id });
+        if owner_accepts {
+            scheduler.schedule(3, SimEvent::TransportAccepted { id });
+            if peer_receipt_arrives {
+                scheduler.schedule(4, SimEvent::PeerReceipt { id });
+            }
+            scheduler.schedule(5, SimEvent::CrashRestart);
+            if peer_receipt_arrives && application_observation_arrives {
+                scheduler.schedule(6, SimEvent::ApplicationObserved { id });
+                scheduler.schedule(7, SimEvent::CrashRestart);
+            }
+        } else {
+            scheduler.schedule(3, SimEvent::PartialWrite { id });
+            scheduler.schedule(4, SimEvent::CrashRestart);
+            scheduler.schedule(5, SimEvent::Retry { id });
+        }
     } else {
         // Revocation wins; no protected effect may be invoked.
         scheduler.schedule(2, SimEvent::Revoke { next_epoch: 2 });
@@ -487,6 +502,7 @@ fn admitted_and_attempted_crash_states_recover_differently() {
     simulation.admit(id, 7, [1; 32]).unwrap();
     simulation.crash_restart().unwrap();
     assert_eq!(simulation.summary(id).stage, Some(Stage::Admitted));
+    simulation.retry(id).unwrap(); // same durable ID, still-unattempted, same authority epoch
 
     simulation.attempt(id).unwrap();
     simulation.crash_restart().unwrap();
@@ -561,6 +577,48 @@ fn transport_acceptance_peer_receipt_and_application_observation_are_distinct() 
 }
 
 #[test]
+fn durable_owner_and_peer_receipts_survive_restart_without_stage_promotion() {
+    let id = OperationId(6);
+    let mut simulation = Simulation::new(1);
+
+    simulation.admit(id, 1, [6; 32]).unwrap();
+    simulation.attempt(id).unwrap();
+    simulation.begin_dispatch(id).unwrap();
+    simulation.transport_accepted(id).unwrap();
+    simulation.crash_restart().unwrap();
+
+    assert_eq!(simulation.summary(id).stage, Some(Stage::TransportAccepted));
+    assert!(!simulation.summary(id).peer_received);
+    assert!(!simulation.summary(id).application_observed);
+
+    simulation.peer_receipt(id).unwrap();
+    simulation.crash_restart().unwrap();
+    assert_eq!(simulation.summary(id).stage, Some(Stage::PeerReceived));
+    assert!(simulation.summary(id).peer_received);
+    assert!(!simulation.summary(id).application_observed);
+
+    simulation.application_observed(id).unwrap();
+    simulation.crash_restart().unwrap();
+    assert_eq!(simulation.summary(id).stage, Some(Stage::ApplicationObserved));
+    assert!(simulation.summary(id).application_observed);
+}
+
+#[test]
+fn recovered_unattempted_operation_cannot_resume_under_a_stale_authority_epoch() {
+    let id = OperationId(7);
+    let mut simulation = Simulation::new(1);
+
+    simulation.admit(id, 1, [7; 32]).unwrap();
+    simulation.crash_restart().unwrap();
+    simulation.revoke(2).unwrap();
+
+    assert_eq!(simulation.retry(id), Err(SimError::StaleAuthorityEpoch));
+    assert_eq!(simulation.attempt(id), Err(SimError::StaleAuthorityEpoch));
+    assert_eq!(simulation.summary(id).stage, Some(Stage::NotCommitted));
+    assert_eq!(simulation.summary(id).effect_invocations, 0);
+}
+
+#[test]
 fn stable_operation_id_is_idempotent_only_for_the_same_context() {
     let id = OperationId(5);
     let mut simulation = Simulation::new(1);
@@ -577,8 +635,11 @@ fn stable_operation_id_is_idempotent_only_for_the_same_context() {
 
 #[test]
 fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
-    let mut saw_begin_first = false;
-    let mut saw_revoke_first = false;
+    let mut saw_unknown = false;
+    let mut saw_not_committed = false;
+    let mut saw_transport_accepted = false;
+    let mut saw_peer_received = false;
+    let mut saw_application_observed = false;
 
     for seed in 0..1_024 {
         let first = run_seeded_trace(seed);
@@ -587,7 +648,7 @@ fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
 
         match first.summary.stage {
             Some(Stage::Unknown) => {
-                saw_begin_first = true;
+                saw_unknown = true;
                 assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
                 assert!(
                     first.trace.iter().any(|(_, _, event, result)| {
@@ -598,13 +659,37 @@ fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
                 );
             }
             Some(Stage::NotCommitted) => {
-                saw_revoke_first = true;
+                saw_not_committed = true;
                 assert_eq!(first.summary.effect_invocations, 0, "seed {seed}");
+            }
+            Some(Stage::TransportAccepted) => {
+                saw_transport_accepted = true;
+                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
+                assert!(!first.summary.peer_received, "seed {seed}");
+                assert!(!first.summary.application_observed, "seed {seed}");
+            }
+            Some(Stage::PeerReceived) => {
+                saw_peer_received = true;
+                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
+                assert!(first.summary.peer_received, "seed {seed}");
+                assert!(!first.summary.application_observed, "seed {seed}");
+            }
+            Some(Stage::ApplicationObserved) => {
+                saw_application_observed = true;
+                assert_eq!(first.summary.effect_invocations, 1, "seed {seed}");
+                assert!(first.summary.peer_received, "seed {seed}");
+                assert!(first.summary.application_observed, "seed {seed}");
             }
             other => panic!("seed {seed} ended in unexpected state: {other:?}"),
         }
     }
 
-    assert!(saw_begin_first, "campaign did not cover begin-before-revoke");
-    assert!(saw_revoke_first, "campaign did not cover revoke-before-begin");
+    assert!(saw_unknown, "campaign did not cover ambiguous owner outcome");
+    assert!(saw_not_committed, "campaign did not cover revoke-before-begin");
+    assert!(saw_transport_accepted, "campaign did not cover local transport acceptance");
+    assert!(saw_peer_received, "campaign did not cover peer receipt");
+    assert!(
+        saw_application_observed,
+        "campaign did not cover application observation"
+    );
 }
