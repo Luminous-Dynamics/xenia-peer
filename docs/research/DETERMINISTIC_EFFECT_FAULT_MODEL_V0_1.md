@@ -35,7 +35,7 @@ Attempted + revoke wins before begin_dispatch
   -> NotCommitted
 ```
 
-The test scheduler orders events by (virtual_tick, insertion_ordinal). Two events at the same tick therefore have an explicit, replayable order. A seed selects which side wins the revoke/begin race. The test campaign runs 1,024 seeds and repeats each seed to assert exact trace and final-state equality.
+The test scheduler orders events by (virtual_tick, insertion_ordinal). Two events at the same tick therefore have an explicit, replayable order. A seed selects which side wins the revoke/begin race. The test campaign runs 1,024 seeds and repeats each seed to assert exact trace and final-state equality. If a replay or lifecycle invariant fails, the test panic includes a compact line-oriented artifact with the CI commit SHA (GITHUB_SHA, or XENIA_TEST_COMMIT for local replay), seed, initial state, operation ID, context digest, ordered events, first violated invariant and final state.
 
 The model makes three important boundaries explicit:
 
