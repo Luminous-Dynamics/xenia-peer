@@ -97,11 +97,25 @@ The design borrows specific strengths from established systems rather than claim
 - **Temporal Activities** make retry and idempotency explicit. Xenia's stricter policy for irreversible operations is that unresolved UNKNOWN is not automatically retried; an idempotency key alone cannot establish whether an external effect already occurred.
 - **TUF and Certificate Transparency** are useful analogies for rollback/freshness and append-only evidence. A local hash chain alone cannot prove that a valid suffix was not deleted or that an older valid snapshot was not restored; that requires an independently authenticated monotonic checkpoint.
 
+## Recommended Rust test-tool layering
+
+Do not try to recreate all concurrency and network machinery inside the Xenia-specific scheduler. Keep the custom oracle for Xenia lifecycle semantics, and use specialized test engines where they fit:
+
+- **Loom** for small synchronization primitives where bounded exhaustive interleaving is feasible.
+- **Shuttle 0.9.10** as a dev-only randomized concurrency lane for real gate code. Use recorded schedule replay for counterexamples. Shuttle itself describes the randomized/exhaustive trade-off; a passing randomized campaign is not a proof.
+- **Tokio Turmoil 0.7.2** as a dev-only candidate for virtual hosts, time and deterministic TCP network hardship, after Xenia's transport adapter has a real injectable network boundary. Turmoil 0.7.1 added a simulated filesystem; its 0.7.2 release includes TCP flow-control and O_DIRECT alignment changes. Do not treat its filesystem model as a qualification of Xenia's actual block device or power-loss semantics.
+- **Real integration/nemesis tests** for process kills, actual filesystem sync, native QUIC/TCP, VM restore, and physical effect owners.
+
+Keep all simulation crates in dev-dependencies and a separate CI lane. The production path remains the current Rust/Tokio/filesystem implementation. The smallest domain-specific model should stay dependency-light and independently understandable.
+
 References:
 
 - FoundationDB simulation testing: https://github.com/apple/foundationdb/blob/main/documentation/sphinx/source/testing.rst
 - Loom: https://docs.rs/loom/latest/loom/
-- Shuttle: https://docs.rs/shuttle/latest/shuttle/
+- Shuttle 0.9.10: https://docs.rs/shuttle/latest/shuttle/
+- Turmoil 0.7.2: https://docs.rs/turmoil/latest/turmoil/
+- Turmoil 0.7.2 changelog: https://docs.rs/crate/turmoil/latest/source/CHANGELOG.md
+- Tokio Turmoil announcement: https://tokio.rs/blog/2023-01-03-announcing-turmoil
 - Jepsen analyses: https://jepsen.io/analyses
 - Kafka design: https://kafka.apache.org/design/
 - Temporal Activity idempotency: https://docs.temporal.io/activity-definition
