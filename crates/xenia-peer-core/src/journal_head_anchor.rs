@@ -674,6 +674,168 @@ mod tests {
     }
 
     #[test]
+    fn attempted_capability_requires_external_witness_checkpoint() {
+        let path = test_path();
+        let session = [0xA1; 32];
+        let operation_id = OperationId([0x71; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 31)
+            .unwrap_or_else(|error| panic!("open failed: {error:?}"));
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness)
+            .unwrap_or_else(|error| panic!("genesis capability failed: {error:?}"));
+
+        journal
+            .admit(operation_id, 1, context(session, 0x71), 1, [0x81; 32])
+            .unwrap_or_else(|error| panic!("admission failed: {error:?}"));
+        journal
+            .mark_attempted(operation_id, 2, [0x82; 32])
+            .unwrap_or_else(|error| panic!("attempt append failed: {error:?}"));
+
+        assert!(matches!(
+            verify_journal_head_capability(&journal, &witness),
+            Err(JournalHeadAnchorError::UnanchoredSuffix { .. })
+        ));
+
+        let attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap_or_else(|error| panic!("attempt anchor failed: {error:?}"));
+
+        assert_eq!(attempted.snapshot().operation_id, operation_id);
+        assert_eq!(attempted.snapshot().state, OperationState::Attempted);
+        assert_eq!(attempted.checkpoint().head, journal.head_candidate());
+        assert!(validate_attempted_operation(&journal, &attempted).is_ok());
+
+        let (status, checkpoint) = verify_journal_head(&journal, &witness)
+            .unwrap_or_else(|error| panic!("anchored head verify failed: {error:?}"));
+        assert_eq!(status, JournalHeadVerification::AlreadyAnchored);
+        assert_eq!(checkpoint, attempted.checkpoint());
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
+    fn attempted_capability_becomes_stale_after_operation_advances_to_unknown() {
+        let path = test_path();
+        let session = [0xA2; 32];
+        let operation_id = OperationId([0x72; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 32)
+            .unwrap_or_else(|error| panic!("open failed: {error:?}"));
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness)
+            .unwrap_or_else(|error| panic!("genesis capability failed: {error:?}"));
+        journal
+            .admit(operation_id, 1, context(session, 0x72), 1, [0x83; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x84; 32]).unwrap();
+
+        let attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap();
+
+        journal.mark_unknown(operation_id, 3, [0x85; 32]).unwrap();
+        assert!(matches!(
+            validate_attempted_operation(&journal, &attempted),
+            Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id: id })
+                if id == operation_id
+        ));
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
+    fn one_anchored_attempt_capability_is_minted_per_operation_and_journal_open() {
+        let path = test_path();
+        let session = [0xA3; 32];
+        let operation_id = OperationId([0x73; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 33)
+            .unwrap_or_else(|error| panic!("open failed: {error:?}"));
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness)
+            .unwrap_or_else(|error| panic!("genesis capability failed: {error:?}"));
+        journal
+            .admit(operation_id, 1, context(session, 0x73), 1, [0x86; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x87; 32]).unwrap();
+
+        let _attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            anchor_attempted_operation(
+                &mut journal,
+                &witness,
+                2,
+                operation_id
+            ),
+            Err(JournalHeadAnchorError::Journal(
+                DurableOperationJournalError::AttemptedCapabilityConsumed
+            ))
+        ));
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
+    fn attempted_capability_fails_closed_when_independent_witness_is_unavailable() {
+        struct Unavailable;
+        impl JournalHeadWitness for Unavailable {
+            fn load(
+                &self,
+                _session_fingerprint: [u8; 32],
+            ) -> Result<Option<JournalHeadCheckpoint>, JournalHeadWitnessError> {
+                Err(JournalHeadWitnessError::Unavailable)
+            }
+
+            fn compare_and_swap(
+                &self,
+                _session_fingerprint: [u8; 32],
+                _expected_generation: Option<u64>,
+                _next: JournalHeadCheckpoint,
+            ) -> Result<JournalHeadCheckpoint, JournalHeadWitnessError> {
+                Err(JournalHeadWitnessError::Unavailable)
+            }
+        }
+
+        let path = test_path();
+        let session = [0xA4; 32];
+        let operation_id = OperationId([0x74; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 34)
+            .unwrap_or_else(|error| panic!("open failed: {error:?}"));
+        let trusted_witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &trusted_witness)
+            .unwrap_or_else(|error| panic!("genesis capability failed: {error:?}"));
+        journal
+            .admit(operation_id, 1, context(session, 0x74), 1, [0x88; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x89; 32]).unwrap();
+
+        assert!(matches!(
+            anchor_attempted_operation(&mut journal, &Unavailable, genesis.checkpoint().generation, operation_id),
+            Err(JournalHeadAnchorError::Witness(JournalHeadWitnessError::Unavailable))
+        ));
+        assert!(!journal.anchored_attempt_capability_reserved(operation_id));
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
     fn checkpoint_rejects_truncated_valid_prefix_as_rollback() {
         let path = test_path();
         let session = [4; 32];
