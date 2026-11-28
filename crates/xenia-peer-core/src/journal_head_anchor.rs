@@ -840,6 +840,77 @@ mod tests {
     }
 
     #[test]
+    fn a3_owner_must_reject_revocation_that_wins_after_attempt_anchor() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug, PartialEq, Eq)]
+        enum OwnerError {
+            StaleAuthority,
+        }
+
+        struct EpochFencedOwner {
+            current_authority_epoch: u64,
+            committed_calls: AtomicUsize,
+        }
+
+        impl A3EffectOwner for EpochFencedOwner {
+            type Receipt = OperationId;
+            type Error = OwnerError;
+
+            fn invoke_once(
+                &mut self,
+                permit: A3EffectOwnerPermit,
+            ) -> Result<Self::Receipt, Self::Error> {
+                let expected_epoch = permit
+                    .snapshot()
+                    .context
+                    .authority_epoch
+                    .ok_or(OwnerError::StaleAuthority)?;
+                if expected_epoch != self.current_authority_epoch {
+                    return Err(OwnerError::StaleAuthority);
+                }
+                // This increment stands for the owner API's commit linearization
+                // point, protected by the same authority/revocation fence.
+                self.committed_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(permit.snapshot().operation_id)
+            }
+        }
+
+        let path = test_path();
+        let session = [0xA9; 32];
+        let operation_id = OperationId([0x7B; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 39).unwrap();
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness).unwrap();
+        journal
+            .admit(operation_id, 1, context(session, 0x7B), 1, [0x94; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x95; 32]).unwrap();
+        let attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap();
+
+        // Revocation advances the active authority epoch after Attempted was
+        // externally anchored but before the local owner commit point.
+        let mut owner = EpochFencedOwner {
+            current_authority_epoch: 8,
+            committed_calls: AtomicUsize::new(0),
+        };
+        assert!(matches!(
+            invoke_a3_effect_once(&journal, &witness, attempted, &mut owner),
+            Err(A3EffectInvocationError::Owner(OwnerError::StaleAuthority))
+        ));
+        assert_eq!(owner.committed_calls.load(Ordering::SeqCst), 0);
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
     fn a3_owner_is_not_invoked_if_live_witness_disappears_after_minting() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
