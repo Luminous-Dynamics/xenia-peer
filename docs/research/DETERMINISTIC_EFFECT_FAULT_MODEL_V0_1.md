@@ -49,7 +49,7 @@ The effect-invocation counter belongs to the external test oracle and survives s
 
 This is a **reference model**, not a production adapter. It does not exercise the live dispatch gate, WAL writer, actual fsync, QUIC/TCP, the host OS, process termination, filesystem damage, VM rollback, Mycelix witnesses or cross-peer observation. It does not establish production throughput or tail latency. A green test of this file will qualify only this small model and its deterministic replay properties.
 
-The simplified in-memory WAL applies durable records atomically. The next storage tranche must introduce an explicit storage interface and distinguish append from sync, including torn writes, sync errors, ENOSPC, prefix truncation, rollback and crash boundaries. The next transport tranche must model partial writes, zero writes, timeout, cancellation and task abort, then compare those results with real carrier tests.
+The first lifecycle model uses atomic record application, and the added test-only storage fault model now separates pending appends from durable records. It exercises append failure, sync failure before durability, sync error after a record may have become durable, and a torn/corrupt tail that must fail closed. This still does not model real fsync or block-device guarantees. The next storage tranche must add bounded prefix truncation, journal fork/rollback and independent witness-CAS outcomes. The next transport tranche must model partial writes, zero writes, timeout, cancellation and task abort, then compare those results with real carrier tests.
 
 ## Preregistered campaign
 
@@ -68,7 +68,9 @@ The initial campaign covers:
 - transport acceptance without peer receipt;
 - peer receipt without application observation;
 - stable ID with identical versus conflicting context;
-- exact replay of every seeded trace.
+- exact replay of every seeded trace;
+- WAL append failure, sync-before-commit failure and sync-after-commit ambiguity;
+- torn/corrupt journal-tail rejection.
 
 The model metrics are schedules executed, unique transition edges, time to replay a known counterexample, first violated invariant and model CPU time. These are not production performance metrics. Simulated operations per second must never be compared against Kafka, Temporal, PostgreSQL, QUIC or real effect-owner throughput.
 
