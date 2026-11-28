@@ -13,7 +13,19 @@
     "seed_algorithm": "xorshift64-star-v1",
     "seed_domain": "0..1024",
     "scheduler_ordering": "ordered pair (virtual_tick, insertion_ordinal)",
-    "replay_key": "(exact_commit_sha, seed)"
+    "replay_key": "(exact_commit_sha, seed)",
+    "replay_artifact_schema": "xenia-effect-lifecycle-replay-v1",
+    "replay_artifact_fields": [
+      "GITHUB_SHA_or_XENIA_TEST_COMMIT",
+      "seed",
+      "initial_authority_epoch",
+      "operation_id",
+      "context_digest",
+      "first_violated_invariant",
+      "ordered_event_schedule",
+      "final_state"
+    ],
+    "failure_artifact_output": "panic_text_in_test_log"
   },
   "claim_boundary": {
     "qualifies": [
@@ -215,6 +227,19 @@
       "assert": [
         "no_mutation_capability",
         "journal_replay_rejected"
+      ]
+    },
+    {
+      "id": "DFX-021",
+      "name": "failure-artifact-is-self-contained",
+      "expected": "ReplayableArtifact",
+      "assert": [
+        "commit_sha_field",
+        "seed_field",
+        "initial_state",
+        "ordered_events",
+        "first_invariant",
+        "final_state"
       ]
     }
   ],
