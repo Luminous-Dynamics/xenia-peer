@@ -71,7 +71,7 @@ Immediately before the owner gate:
 - confirms the operation remains exactly in Attempted state;
 - compares the original Attempted event sequence/hash/evidence digest/context.
 
-A later unrelated WAL append is permitted only when the witness and local WAL still share exact prefix continuity. An expired, rolled-back, forked or unavailable witness fails closed.
+A later unrelated WAL append is permitted only when the witness and local WAL still share exact prefix continuity. The current witness generation must be greater than the capability's generation, or exactly the same checkpoint; the same generation may never name a different head. An expired, rolled-back, forked, same-generation-equivocating or unavailable witness fails closed.
 
 ### `invoke_a3_effect_once` and `A3EffectOwner`
 
@@ -137,3 +137,6 @@ Run matched A2 local-WAL and A3 external-witness controls on the same hardware, 
 ## 8. Explicit non-claims
 
 This reference API does not prove the external effect occurred; does not supply a production independent witness; does not implement the live input/clipboard/file/system-command owners; does not create a signed owner receipt; does not claim exactly-once effects; and does not prove application observation. It only composes durable Attempted evidence with the independent head-witness contract so A3 callers can require an anchored, single-use capability before invoking an owner.
+
+
+Additional witness-generation qualification: a later valid CAS generation may extend the original Attempted checkpoint without invalidating the token, provided the same current local WAL contains the exact prefix. The same generation must still resolve to the byte-identical checkpoint; a different head at the same generation is witness equivocation and is rejected.
