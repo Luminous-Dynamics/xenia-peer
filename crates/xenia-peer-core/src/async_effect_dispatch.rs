@@ -487,7 +487,6 @@ impl TransportDispatchGate {
             session_fingerprint,
             authority_epoch,
             DispatchRecoveryState::default(),
-            false,
         )
     }
 
@@ -501,7 +500,6 @@ impl TransportDispatchGate {
         session_fingerprint: [u8; 32],
         authority_epoch: u64,
         recovery: DispatchRecoveryState,
-        require_derived_identity: bool,
     ) -> Result<Self, DispatchGateError> {
         let last_admitted_sequence = recovery.last_admitted_sequence;
         let mut operations = HashMap::new();
@@ -514,15 +512,6 @@ impl TransportDispatchGate {
                 || request.authority_epoch > authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
-                || (require_derived_identity
-                    && request.operation_id != derive_dispatch_operation_id(
-                        request.session_fingerprint,
-                        request.authority_epoch,
-                        request.lane,
-                        request.direction,
-                        request.operation_sequence,
-                        request.context_digest,
-                    ))
                 || operations.len() >= MAX_OUTSTANDING_ASYNC_DISPATCHES
             {
                 return Err(DispatchGateError::InvalidRecoveryState);
@@ -549,15 +538,6 @@ impl TransportDispatchGate {
                 || request.authority_epoch != authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
-                || (require_derived_identity
-                    && request.operation_id != derive_dispatch_operation_id(
-                        request.session_fingerprint,
-                        request.authority_epoch,
-                        request.lane,
-                        request.direction,
-                        request.operation_sequence,
-                        request.context_digest,
-                    ))
                 || operations.len() >= MAX_OUTSTANDING_ASYNC_DISPATCHES
             {
                 return Err(DispatchGateError::InvalidRecoveryState);
@@ -610,7 +590,37 @@ impl TransportDispatchGate {
         authority_epoch: u64,
         recovery: DispatchRecoveryState,
     ) -> Result<Self, DispatchGateError> {
-        Self::restore_inner(session_fingerprint, authority_epoch, recovery, true)
+        for unknown in &recovery.unresolved_unknowns {
+            let request = unknown.request;
+            if request.operation_id
+                != derive_dispatch_operation_id(
+                    request.session_fingerprint,
+                    request.authority_epoch,
+                    request.lane,
+                    request.direction,
+                    request.operation_sequence,
+                    request.context_digest,
+                )
+            {
+                return Err(DispatchGateError::InvalidRecoveryState);
+            }
+        }
+        for unattempted in &recovery.unattempted {
+            let request = unattempted.request;
+            if request.operation_id
+                != derive_dispatch_operation_id(
+                    request.session_fingerprint,
+                    request.authority_epoch,
+                    request.lane,
+                    request.direction,
+                    request.operation_sequence,
+                    request.context_digest,
+                )
+            {
+                return Err(DispatchGateError::InvalidRecoveryState);
+            }
+        }
+        Self::restore_inner(session_fingerprint, authority_epoch, recovery)
     }
 
     /// Restore the dispatch gate from a complete, integrity-verified WAL
@@ -665,7 +675,7 @@ impl TransportDispatchGate {
                 }
             }
         }
-        Self::restore_inner(session_fingerprint, authority_epoch, recovery, false)
+        Self::restore_inner(session_fingerprint, authority_epoch, recovery)
     }
 
     /// Test-only raw-request surface retained for the gate's isolated unit
