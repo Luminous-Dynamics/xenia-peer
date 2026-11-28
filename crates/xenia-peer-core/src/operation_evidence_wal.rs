@@ -70,6 +70,10 @@ pub enum DurableOperationJournalError {
     },
     /// The journal sequence counter is exhausted.
     SequenceExhausted,
+    /// A WAL admission capability was already consumed by a dispatch gate.
+    DispatchCapabilityConsumed,
+    /// A verified recovery projection has already been issued by this journal instance.
+    RecoveryProjectionAlreadyIssued,
     /// A previously durable WAL command disagreed with the in-memory state model.
     ReplayDivergence,
     /// A write/sync failed; the journal is poisoned and must be reopened.
@@ -102,6 +106,12 @@ impl fmt::Display for DurableOperationJournalError {
                 "operation WAL clock regressed from {previous} to {observed}"
             ),
             Self::SequenceExhausted => write!(f, "operation WAL sequence is exhausted"),
+            Self::DispatchCapabilityConsumed => {
+                write!(f, "WAL admission capability was already consumed")
+            }
+            Self::RecoveryProjectionAlreadyIssued => {
+                write!(f, "verified WAL recovery projection was already issued")
+            }
             Self::ReplayDivergence => {
                 write!(
                     f,
@@ -486,6 +496,8 @@ pub struct DurableOperationEvidenceJournal {
     clock_domain: u64,
     ledger: OperationEvidenceLedger,
     operation_ids: HashSet<OperationId>,
+    consumed_dispatch_capabilities: HashSet<OperationId>,
+    recovery_projection_issued: bool,
     last_operation_sequence: Option<u64>,
     journal_sequence: u64,
     last_record_hash: [u8; 32],
@@ -556,6 +568,8 @@ impl DurableOperationEvidenceJournal {
             clock_domain,
             ledger: OperationEvidenceLedger::new(session_fingerprint, clock_domain),
             operation_ids: HashSet::new(),
+            consumed_dispatch_capabilities: HashSet::new(),
+            recovery_projection_issued: false,
             last_operation_sequence: None,
             journal_sequence: 0,
             last_record_hash: [0; 32],
@@ -877,6 +891,29 @@ impl DurableOperationEvidenceJournal {
         {
             return Err(DurableOperationJournalError::ReplayDivergence);
         }
+        if self
+            .consumed_dispatch_capabilities
+            .contains(&capability.snapshot.operation_id)
+        {
+            return Err(DurableOperationJournalError::DispatchCapabilityConsumed);
+        }
+        Ok(())
+    }
+
+    /// Atomically consume the local admission capability reservation after a
+    /// gate has successfully prepared the exact operation. This reservation is
+    /// process-local; a restart replays the durable WAL and requires a new gate.
+    pub fn consume_verified_admission(
+        &mut self,
+        capability: &VerifiedAdmittedOperation,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.validate_verified_admission(capability)?;
+        if !self
+            .consumed_dispatch_capabilities
+            .insert(capability.snapshot.operation_id)
+        {
+            return Err(DurableOperationJournalError::DispatchCapabilityConsumed);
+        }
         Ok(())
     }
 
@@ -932,9 +969,12 @@ impl DurableOperationEvidenceJournal {
     /// Build a complete opaque recovery projection from the fully verified
     /// journal. No operation identity is translated or regenerated.
     pub fn verified_projection(
-        &self,
+        &mut self,
     ) -> Result<VerifiedOperationJournalProjection, DurableOperationJournalError> {
         self.ensure_healthy()?;
+        if self.recovery_projection_issued {
+            return Err(DurableOperationJournalError::RecoveryProjectionAlreadyIssued);
+        }
         if !self.ledger.verify_chain() {
             return Err(DurableOperationJournalError::ReplayDivergence);
         }
@@ -960,6 +1000,7 @@ impl DurableOperationEvidenceJournal {
         {
             return Err(DurableOperationJournalError::ReplayDivergence);
         }
+        self.recovery_projection_issued = true;
         Ok(VerifiedOperationJournalProjection {
             session_fingerprint: self.session_fingerprint,
             journal_head,
