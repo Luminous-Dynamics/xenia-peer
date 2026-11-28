@@ -30,7 +30,7 @@ enum OwnerOutcome {
     TransportAccepted,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WalRecord {
     Admitted {
         id: OperationId,
@@ -55,7 +55,7 @@ enum WalRecord {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SimEvent {
     Admit {
         id: OperationId,
