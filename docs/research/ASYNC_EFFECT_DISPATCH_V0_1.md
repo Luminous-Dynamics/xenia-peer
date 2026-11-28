@@ -51,14 +51,16 @@ The long-term ambition is a FoundationDB-style deterministic simulator with inje
 The intended adapter sequence for a host-to-viewer frame, audio, telemetry, clipboard disclosure, or file chunk is:
 
 1. Independently check the exact M1 permission, current authority/rekey epoch, scope, freshness, and payload/resource policy.
-2. Allocate a strictly increasing per-session operation sequence. Persist its high-water mark in the durable operation WAL and never reset it across process restart, rekey, or regrant. Restore the high-water mark from `DurableOperationEvidenceJournal::head_candidate().last_operation_sequence` after the journal head has been independently authenticated. Derive the stable operation ID as BLAKE3-128 over the domain tag, authenticated session fingerprint, authority epoch, lane, direction, sequence, and privacy-preserving context digest. A protocol frame/transfer sequence can seed or map into this global monotonic sequence, but the mapping must remain stable across reconnect.
-3. Call prepare_after_admission.
-4. Append and durably sync the stage-accurate AuthorizationAdmitted and EffectAttempted WAL records before any transport dispatch.
-5. Call begin_dispatch immediately before invoking the concrete transport future. If revoke won first, record a definitive NotDispatched terminal event; if begin_dispatch won first, the operation is logically admitted before revoke.
-6. Invoke and await the carrier send without holding the gate mutex.
-7. On complete transport API success, append TransportAccepted. Do not append PeerObserved unless the protocol carries an authenticated receipt from the receiver.
-8. On write error, timeout, task abort, or future drop, append UNKNOWN. Do not automatically replay the logical operation.
-9. Reconcile only against an independently authenticated receipt bound to the exact operation ID, session, epoch and context digest.
+2. Allocate a strictly increasing per-session operation sequence. Persist its high-water mark in the durable operation WAL and never reset it across process restart, rekey, or regrant. Restore the high-water mark only from a complete verified journal projection; the projection’s local hash-chain head is not by itself an external anti-rollback witness.
+3. Create one caller-generated 128-bit OperationId using a cryptographically secure random source, bind it to the exact payload-free OperationContext, and persist it with `DurableOperationEvidenceJournal::admit`. The WAL is the identity authority after that point: never regenerate, derive, or translate a replacement ID on retry/reconnect.
+4. Mint `journal.verified_admission(operation_id)` and pass that opaque token plus the same mutable journal into `gate.prepare_after_verified_admission(&mut journal, token)`. The journal revalidates the exact Admitted snapshot and admission event; the gate and journal reserve the ID for one gate.
+5. Persist `EffectAttempted` and sync it before dispatch.
+
+6. Call begin_dispatch immediately before invoking the concrete transport future. If revoke won first, record a definitive NotDispatched terminal event; if begin_dispatch won first, the operation is logically admitted before revoke.
+7. Invoke and await the carrier send without holding the gate mutex.
+8. On complete transport API success, append TransportAccepted. Do not append PeerObserved unless the protocol carries an authenticated receipt from the receiver.
+9. On write error, timeout, task abort, or future drop, append UNKNOWN. Do not automatically replay the logical operation.
+10. Reconcile only against an independently authenticated receipt bound to the exact operation ID, session, epoch and context digest.
 
 There is a deliberate conservative case: the WAL may contain EffectAttempted even if revocation wins between the durable append and begin_dispatch. In that case no transport send is admitted; the caller records NotDispatched. A crash before that terminal record recovers to UNKNOWN, which is safe but may require operator/observer reconciliation. The alternative ordering—begin_dispatch before durable EffectAttempted—would create a gap where a crash can lose evidence of an admitted send, and is therefore not acceptable for the durable integration.
 
