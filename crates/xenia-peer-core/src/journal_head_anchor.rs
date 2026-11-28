@@ -906,6 +906,49 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_anchored_attempt_recovers_unknown_and_cannot_be_reissued() {
+        let path = test_path();
+        let session = [0xA8; 32];
+        let operation_id = OperationId([0x7A; 16]);
+        let witness = MemoryJournalHeadWitness::default();
+        {
+            let mut journal = DurableOperationEvidenceJournal::open(&path, session, 38).unwrap();
+            let genesis = verify_journal_head_capability(&journal, &witness).unwrap();
+            journal
+                .admit(operation_id, 1, context(session, 0x7A), 1, [0x92; 32])
+                .unwrap();
+            journal.mark_attempted(operation_id, 2, [0x93; 32]).unwrap();
+            let _attempted = anchor_attempted_operation(
+                &mut journal,
+                &witness,
+                genesis.checkpoint().generation,
+                operation_id,
+            )
+            .unwrap();
+            // Simulated crash before the owner receipt is durably recorded.
+        }
+
+        let mut reopened =
+            DurableOperationEvidenceJournal::open(&path, session, 38).unwrap();
+        assert_eq!(
+            reopened.snapshot(operation_id).unwrap().state,
+            OperationState::Unknown
+        );
+        assert!(matches!(
+            anchor_attempted_operation(&mut reopened, &witness, 2, operation_id),
+            Err(JournalHeadAnchorError::OperationNotAttempted { operation_id: id })
+                if id == operation_id
+        ));
+        assert!(matches!(
+            verify_journal_head_capability(&reopened, &witness),
+            Err(JournalHeadAnchorError::UnanchoredSuffix { .. })
+        ));
+
+        drop(reopened);
+        remove_journal(&path);
+    }
+
+    #[test]
     fn attempted_capability_requires_external_witness_checkpoint() {
         let path = test_path();
         let session = [0xA1; 32];
@@ -1158,7 +1201,12 @@ mod tests {
         journal.mark_attempted(operation_id, 2, [0x89; 32]).unwrap();
 
         assert!(matches!(
-            anchor_attempted_operation(&mut journal, &Unavailable, genesis.checkpoint().generation, operation_id),
+            anchor_attempted_operation(
+                &mut journal,
+                &Unavailable,
+                genesis.checkpoint().generation,
+                operation_id,
+            ),
             Err(JournalHeadAnchorError::Witness(JournalHeadWitnessError::Unavailable))
         ));
         assert!(!journal.anchored_attempt_capability_reserved(operation_id));
