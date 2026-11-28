@@ -113,6 +113,35 @@ Provisional performance targets are not results: p50 gate transition <= 5 us, p9
 
 Report synthetic state-machine results separately from live carrier and crash/restart results. Never compare an in-memory model's latency against a broker's durable publisher-confirm latency as though they were equivalent workloads.
 
+## Evidence-qualified outcome throughput
+
+Raw operations/second rewards moving requests, including requests that time out, become UNKNOWN, or never reach their promised evidence boundary. For effect workloads, add **Tier-Qualified Outcome Throughput (TQOT)**:
+
+```text
+TQOT(tier) =
+  operations reaching the evidence-complete terminal outcome required by tier
+  / wall-clock seconds
+```
+
+TQOT is a future production benchmark, not a result of this in-memory gate model. Report it beside raw transport throughput, not in place of raw throughput. A workload only counts as complete when it has the evidence demanded by its declared assurance tier:
+
+| Tier | Workload | Minimum completion evidence |
+|---|---|---|
+| A0 — ephemeral stream | Video/audio/telemetry | Local transport acceptance; receiver decode/playback only when actually measured |
+| A1 — reversible interaction | Semantic input batches, reversible UI actions | Local effect-owner receipt; do not infer target-application consumption |
+| A2 — state-changing | Clipboard mutation, file publication, session configuration | Durable admission and Attempted record, owner commit/not-committed receipt, and dedupe or reconciliation contract |
+| A3 — irreversible/high-impact | Privileged or irreversible actions | A2 evidence plus independent authenticated receipt, external monotonic checkpoint, and human resolution of UNKNOWN |
+
+For each tier, report:
+- false-success rate (target 0) and duplicate-effect rate (target 0);
+- UNKNOWN fraction and age distribution;
+- reconciliation p95/p99;
+- evidence bytes and CPU per qualified outcome;
+- fsync/checkpoint latency and user-visible tail-latency overhead;
+- false-positive UNKNOWN rate, so overly conservative implementations are visible rather than being rewarded for blocking everything.
+
+Compare only matched effect-owner boundaries and assurance tiers. Never compare simulated transitions/second to production TQOT, or A3 witnessed effects to A0 lossy frame throughput. This changes the optimization objective from request throughput to safely evidenced useful outcomes without hiding raw latency or resource cost.
+
 
 ## Crash recovery: unattempted is not UNKNOWN
 
