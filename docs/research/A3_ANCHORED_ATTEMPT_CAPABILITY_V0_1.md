@@ -20,7 +20,7 @@ This separates three claims:
 2. **Attempt record rollback-anchored:** an independently administered witness accepted a monotonic CAS checkpoint whose WAL prefix includes that exact Attempted event.
 3. **Effect outcome:** the actual effect owner independently reports Committed, NotCommitted, or Unknown.
 
-The witness establishes claim 2 only. It cannot prove that the external effect occurred, committed, or was observed.
+The witness establishes claim 2 only. It cannot prove that the external effect occurred, committed, or was observed. It also does not serialize revocation against the actual owner commit; the owner must enforce the exact authority epoch at its own linearization point.
 
 ## 2. Flow
 
@@ -140,3 +140,8 @@ This reference API does not prove the external effect occurred; does not supply 
 
 
 Additional witness-generation qualification: a later valid CAS generation may extend the original Attempted checkpoint without invalidating the token, provided the same current local WAL contains the exact prefix. The same generation must still resolve to the byte-identical checkpoint; a different head at the same generation is witness equivocation and is rejected.
+
+
+### Revocation race
+
+Witnessing the Attempted event is not a revocation lock. If authority is revoked after Attempted is anchored but before the actual owner commit, the owner adapter must compare the permit's exact authority epoch against the live authority epoch and serialize that check with its own commit linearization point. The reference tests include a revoke-after-anchor negative control; stale authority must result in zero owner commits.
