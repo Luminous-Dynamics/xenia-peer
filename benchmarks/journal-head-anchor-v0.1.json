@@ -248,6 +248,17 @@
         "same_generation_equivocation_rejected",
         "owner_call_count_zero"
       ]
+    },
+    {
+      "id": "JHA-033",
+      "name": "restart-after-anchored-attempt-without-owner-receipt",
+      "expected": "UnknownNotReissued",
+      "assert": [
+        "attempted_prefix_remains_anchored",
+        "wal_replay_recovers_interrupted_attempt_to_unknown",
+        "no_new_attempt_capability_minted",
+        "unanchored_unknown_suffix_not_auto_promoted"
+      ]
     }
   ],
   "benchmarks": {
@@ -325,6 +336,7 @@
     "The in-memory witness is a test double only; no live remote/HSM/TPM witness backend is implemented.",
     "No live A3 effect owner is wired by this research branch.",
     "An A3 capability remains valid after a later higher-generation witness checkpoint only when the new checkpoint is an exact prefix of the same local WAL chain and the target operation remains in Attempted state.",
-    "The same witness generation must never refer to two different heads; same-generation equivocation fails closed."
+    "The same witness generation must never refer to two different heads; same-generation equivocation fails closed.",
+    "An anchored Attempted operation interrupted before a durable owner result recovers as UNKNOWN; the witness checkpoint does not authorize replaying the effect."
   ]
 }
