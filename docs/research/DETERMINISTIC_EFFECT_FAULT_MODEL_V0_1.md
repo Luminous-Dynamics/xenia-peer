@@ -74,6 +74,18 @@ The initial campaign covers:
 
 The model metrics are schedules executed, unique transition edges, time to replay a known counterexample, first violated invariant and model CPU time. These are not production performance metrics. Simulated operations per second must never be compared against Kafka, Temporal, PostgreSQL, QUIC or real effect-owner throughput.
 
+For later production comparisons, add an outcome-oriented metric rather than optimizing raw request throughput alone:
+
+```
+Tier-Qualified Outcome Throughput (TQOT)
+  = operations reaching the declared evidence-complete terminal outcome
+    / wall-clock time
+```
+
+A success counts only when the evidence required by that operation's assurance tier exists. For example, local transport acceptance cannot count as peer receipt; peer receipt cannot count as application observation; and a high-impact action requiring an independent checkpoint is not complete merely because its local owner returned success. Report TQOT beside raw transport throughput, not instead of it. Also report false-success rate (target zero), duplicate-effect rate (target zero), UNKNOWN fraction, UNKNOWN age distribution, reconciliation p95/p99, evidence bytes per operation, CPU per qualified outcome and durability-induced tail latency. Compare systems only on matched effect boundaries and equivalent assurance tiers.
+
+This shifts the optimization objective from raw operations per second to useful, safely evidenced outcomes per unit of compute, energy and latency.
+
 ## Research direction and industry comparison
 
 The design borrows specific strengths from established systems rather than claiming a new class of correctness by analogy:
