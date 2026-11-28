@@ -39,7 +39,8 @@
       "model-level append versus sync fault separation",
       "fail-closed replay on injected torn journal tail",
       "effect invocation only after successful Attempted sync",
-      "reference model exercises per-operation WAL admission capability staleness and one-shot use"
+      "reference model exercises per-operation WAL admission capability staleness and one-shot use",
+      "Reference A3 model exercises witness-anchored Attempted gating and conservative crash recovery"
     ],
     "does_not_qualify": [
       "production WAL durability or fsync semantics",
@@ -51,7 +52,8 @@
       "end-to-end Xenia integration",
       "actual filesystem or block-device atomicity guarantees",
       "power-loss persistence semantics of any production filesystem",
-      "production capability construction/private-field guarantees are enforced by Rust type/API and separate production tests, not proven by this model"
+      "production capability construction/private-field guarantees are enforced by Rust type/API and separate production tests, not proven by this model",
+      "Production witness backend, live A3 effect-owner integration, and proof of owner-side exactly-once semantics"
     ]
   },
   "scenarios": [
@@ -282,6 +284,67 @@
         "capability_binds_exact_authority_epoch",
         "revocation_advances_epoch",
         "no_permit_after_epoch_change"
+      ]
+    },
+    {
+      "id": "DFX-026",
+      "name": "a3-owner-requires-attempted-record-in-witness-prefix",
+      "expected": "AnchoredAttemptCapability",
+      "assert": [
+        "state_attempted_before_anchor",
+        "exact_operation_id_and_context_bound",
+        "witness_cas_generation_increments"
+      ]
+    },
+    {
+      "id": "DFX-027",
+      "name": "a3-unanchored-attempt-suffix-blocks-owner",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "witness_unavailable_or_prefix_unanchored",
+        "attempt_capability_not_minted",
+        "owner_invocation_count_zero"
+      ]
+    },
+    {
+      "id": "DFX-028",
+      "name": "a3-live-witness-revalidation-before-owner",
+      "expected": "OneOwnerInvocation",
+      "assert": [
+        "capability_revalidates_current_witness",
+        "one_shot_move_only_permit",
+        "duplicate_or_stale_use_rejected"
+      ]
+    },
+    {
+      "id": "DFX-029",
+      "name": "a3-witness-disappears-after-capability-mint",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "live_witness_load_fails",
+        "owner_invocation_count_zero",
+        "no_fallback_to_cached_checkpoint"
+      ]
+    },
+    {
+      "id": "DFX-030",
+      "name": "a3-crash-after-attempt-anchor-before-owner",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "attempted_anchor_is_preserved",
+        "capability_lost_on_restart",
+        "unknown_blocks_auto_retry"
+      ]
+    },
+    {
+      "id": "DFX-031",
+      "name": "a3-crash-after-owner-effect-before-receipt",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "owner_invocation_count_one",
+        "receipt_missing",
+        "unknown_requires_reconciliation",
+        "no_auto_retry"
       ]
     }
   ],
