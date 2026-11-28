@@ -517,6 +517,8 @@ pub fn validate_attempted_operation<W: JournalHeadWitness>(
         })?;
     if current_witness.generation < capability.checkpoint.generation
         || current_witness.head.journal_sequence < capability.checkpoint.head.journal_sequence
+        || (current_witness.generation == capability.checkpoint.generation
+            && current_witness != capability.checkpoint)
     {
         return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
     }
@@ -943,6 +945,106 @@ mod tests {
             .unwrap_or_else(|error| panic!("anchored head verify failed: {error:?}"));
         assert_eq!(status, JournalHeadVerification::AlreadyAnchored);
         assert_eq!(checkpoint, attempted.checkpoint());
+
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
+    fn a3_attempt_capability_survives_a_later_valid_witnessed_wal_suffix() {
+        let path = test_path();
+        let session = [0xA6; 32];
+        let operation_id = OperationId([0x76; 16]);
+        let sibling_id = OperationId([0x77; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 36).unwrap();
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness).unwrap();
+        journal
+            .admit(operation_id, 1, context(session, 0x76), 1, [0x8C; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x8D; 32]).unwrap();
+        let attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap();
+
+        // A sibling WAL operation may be appended and externally anchored
+        // without changing the original operation's Attempted event.
+        journal
+            .admit(sibling_id, 2, context(session, 0x77), 3, [0x8E; 32])
+            .unwrap();
+        let advanced = advance_checkpoint_after_external_verification(
+            &journal,
+            &witness,
+            attempted.checkpoint().generation,
+        )
+        .unwrap();
+        assert!(advanced.current.generation > attempted.checkpoint().generation);
+
+        assert!(validate_attempted_operation(&journal, &witness, &attempted).is_ok());
+        drop(journal);
+        remove_journal(&path);
+    }
+
+    #[test]
+    fn a3_attempt_capability_rejects_same_generation_witness_equivocation() {
+        struct SameGenerationDifferentHead(JournalHeadCheckpoint);
+        impl JournalHeadWitness for SameGenerationDifferentHead {
+            fn load(
+                &self,
+                _session_fingerprint: [u8; 32],
+            ) -> Result<Option<JournalHeadCheckpoint>, JournalHeadWitnessError> {
+                Ok(Some(self.0))
+            }
+
+            fn compare_and_swap(
+                &self,
+                _session_fingerprint: [u8; 32],
+                _expected_generation: Option<u64>,
+                _next: JournalHeadCheckpoint,
+            ) -> Result<JournalHeadCheckpoint, JournalHeadWitnessError> {
+                Err(JournalHeadWitnessError::InvalidCheckpoint)
+            }
+        }
+
+        let path = test_path();
+        let session = [0xA7; 32];
+        let operation_id = OperationId([0x78; 16]);
+        let sibling_id = OperationId([0x79; 16]);
+        let mut journal = DurableOperationEvidenceJournal::open(&path, session, 37).unwrap();
+        let witness = MemoryJournalHeadWitness::default();
+        let genesis = verify_journal_head_capability(&journal, &witness).unwrap();
+        journal
+            .admit(operation_id, 1, context(session, 0x78), 1, [0x8F; 32])
+            .unwrap();
+        journal.mark_attempted(operation_id, 2, [0x90; 32]).unwrap();
+        let attempted = anchor_attempted_operation(
+            &mut journal,
+            &witness,
+            genesis.checkpoint().generation,
+            operation_id,
+        )
+        .unwrap();
+        journal
+            .admit(sibling_id, 2, context(session, 0x79), 3, [0x91; 32])
+            .unwrap();
+        let same_generation_different_head = JournalHeadCheckpoint {
+            generation: attempted.checkpoint().generation,
+            head: journal.head_candidate(),
+        };
+
+        assert!(matches!(
+            validate_attempted_operation(
+                &journal,
+                &SameGenerationDifferentHead(same_generation_different_head),
+                &attempted,
+            ),
+            Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id: id })
+                if id == operation_id
+        ));
 
         drop(journal);
         remove_journal(&path);
