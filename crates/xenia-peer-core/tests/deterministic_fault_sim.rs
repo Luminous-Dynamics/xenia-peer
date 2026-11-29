@@ -476,12 +476,7 @@ fn replay_artifact_carries_commit_seed_initial_state_schedule_and_invariant() {
     assert!(artifact.contains("final_state="));
 }
 
-fn assert_replay_invariant(
-    condition: bool,
-    seed: u64,
-    report: &SeededReport,
-    invariant: &str,
-) {
+fn assert_replay_invariant(condition: bool, seed: u64, report: &SeededReport, invariant: &str) {
     if !condition {
         panic!("{}", render_replay_artifact(seed, report, invariant));
     }
@@ -564,11 +559,7 @@ struct FaultInjectableJournal {
 }
 
 impl FaultInjectableJournal {
-    fn append(
-        &mut self,
-        record: WalRecord,
-        fail_append: bool,
-    ) -> Result<(), JournalError> {
+    fn append(&mut self, record: WalRecord, fail_append: bool) -> Result<(), JournalError> {
         if fail_append {
             return Err(JournalError::AppendFailed);
         }
@@ -1486,7 +1477,9 @@ fn a3_owner_revalidates_live_witness_and_invokes_once() {
     let mut model = A3EffectModel::new(OperationId(0xA303), [0xA5; 32]);
     model.mark_attempted().unwrap();
     let capability = model.anchor_attempted(1).unwrap();
-    model.invoke_owner(capability, A3ModelOutcome::Committed).unwrap();
+    model
+        .invoke_owner(capability, A3ModelOutcome::Committed)
+        .unwrap();
     assert_eq!(model.owner_invocations, 1);
     assert_eq!(model.stage, A3ModelStage::Committed);
     assert_eq!(
@@ -1525,7 +1518,9 @@ fn a3_crash_after_owner_call_without_receipt_recovers_unknown() {
     let mut model = A3EffectModel::new(OperationId(0xA306), [0xA8; 32]);
     model.mark_attempted().unwrap();
     let capability = model.anchor_attempted(1).unwrap();
-    model.invoke_owner(capability, A3ModelOutcome::Unknown).unwrap();
+    model
+        .invoke_owner(capability, A3ModelOutcome::Unknown)
+        .unwrap();
     model.crash_and_reopen();
     assert_eq!(model.stage, A3ModelStage::Unknown);
     assert_eq!(model.retry_unknown(), Err(A3ModelError::UnknownCannotRetry));
