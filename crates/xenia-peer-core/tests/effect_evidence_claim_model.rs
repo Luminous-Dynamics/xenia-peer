@@ -422,6 +422,60 @@ fn rejects_a_claim_signed_by_an_unauthorized_role() {
 }
 
 #[test]
+fn assurance_tier_and_every_subject_scope_field_are_bound_exactly() {
+    for tier in [
+        AssuranceTier::A0,
+        AssuranceTier::A1,
+        AssuranceTier::A2,
+        AssuranceTier::A3,
+    ] {
+        let mut expected_subject = test_subject();
+        expected_subject.assurance_tier = tier;
+        let mut claim = test_claim(1, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+        claim.subject = expected_subject.clone();
+
+        let verified = verify_claim_set(&expected_subject, &[claim], &test_policy()).unwrap();
+        assert_eq!(verified.subject().assurance_tier, tier);
+    }
+
+    let expected_subject = test_subject();
+    let mut altered_claim = test_claim(1, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    altered_claim.subject.authority_epoch += 1;
+    assert_eq!(
+        verify_claim_set(&expected_subject, &[altered_claim], &test_policy()).err(),
+        Some(VerifyError::SubjectMismatch)
+    );
+
+    let mut altered_claim = test_claim(2, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    altered_claim.subject.policy_digest = [0xEE; 32];
+    assert_eq!(
+        verify_claim_set(&expected_subject, &[altered_claim], &test_policy()).err(),
+        Some(VerifyError::SubjectMismatch)
+    );
+
+    let mut altered_claim = test_claim(3, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    altered_claim.subject.lane += 1;
+    assert_eq!(
+        verify_claim_set(&expected_subject, &[altered_claim], &test_policy()).err(),
+        Some(VerifyError::SubjectMismatch)
+    );
+
+    let mut altered_claim = test_claim(4, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    altered_claim.subject.direction += 1;
+    assert_eq!(
+        verify_claim_set(&expected_subject, &[altered_claim], &test_policy()).err(),
+        Some(VerifyError::SubjectMismatch)
+    );
+
+    let mut altered_claim = test_claim(5, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    altered_claim.subject.resource_digest = [0xDD; 32];
+    assert_eq!(
+        verify_claim_set(&expected_subject, &[altered_claim], &test_policy()).err(),
+        Some(VerifyError::SubjectMismatch)
+    );
+}
+
+#[test]
 fn rejects_an_exact_operation_id_with_a_changed_context() {
     let mut claim = test_claim(1, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
     claim.subject.context_digest = [0xFF; 32];
@@ -528,7 +582,7 @@ fn conflicting_owner_outcomes_for_the_same_attempt_generation_fail_closed() {
 
 #[test]
 fn the_same_claim_type_from_a_different_attempt_generation_is_not_a_conflict() {
-    let mut first = test_claim(1, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    let first = test_claim(1, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
     let mut second = test_claim(2, ClaimType::OwnerNotCommitted, IssuerRole::EffectOwner);
     second.attempt_generation = 2;
 
