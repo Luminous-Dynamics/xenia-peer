@@ -239,3 +239,25 @@ Zero false claim promotion and zero false terminalization are the correctness ta
 ## 12. Claim boundary
 
 This specification proposes a machine-checkable way to validate the source, scope, provenance, freshness and semantic limits of Xenia evidence claims. It cannot prove arbitrary external reality. The quality of a claim remains bounded by the trustworthiness and completeness of its named source-of-truth component, verifier policy, key custody, independent witness and observer.
+
+## 13. First executable semantic oracle
+
+The research branch now contains a test-only Rust integration test at:
+
+- `crates/xenia-peer-core/tests/effect_evidence_claim_model.rs`
+
+The reference oracle currently has 28 tests covering:
+
+- exact OperationId, context digest, policy digest, authority epoch, assurance tier, lane, direction and resource binding;
+- issuer-role authorization for each claim class;
+- explicit non-implications between local transport, peer receipt, application observation, human perception, witness inclusion and owner commit;
+- UNKNOWN remaining distinct from NotCommitted and reconciled outcomes;
+- signature-invalid, revoked-key, future-issued, expired and stale fixtures;
+- conflicting owner outcomes for the same attempt generation;
+- duplicate claim identifiers and duplicate parent edges;
+- missing provenance parents, cycles and graph-depth limits;
+- exact verifier-rule-set version and evidence-set size limits.
+
+**Important limitation:** the `signature_valid` field is a hostile-fixture seam. This oracle does not perform cryptographic signature verification, canonical serialization, key discovery, delegation validation, real witness verification, or external owner reconciliation. The 64-bit claim identifiers are local test identifiers, not cryptographic digests. The `VerifiedEvidenceSet` is a private test-model result, not a production capability and must never be wired to dispatch.
+
+The model tests have been written and read back from GitHub. They have **not been compiled or run in this environment**. The draft PR's exact-head CI must validate Rust syntax, formatting and behavior before this work is treated as an executable pass.
