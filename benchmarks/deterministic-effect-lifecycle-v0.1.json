@@ -1,0 +1,508 @@
+{
+  "schema": "xenia-deterministic-effect-lifecycle-fault-sim-v0.1",
+  "status": "preregistered_unmeasured",
+  "issue": 557,
+  "implementation": {
+    "path": "crates/xenia-peer-core/tests/deterministic_fault_sim.rs",
+    "kind": "test_only_reference_model",
+    "uses_production_wal": false,
+    "uses_live_transport": false,
+    "uses_real_filesystem": false,
+    "uses_real_process_crashes": false,
+    "uses_virtual_time": true,
+    "seed_algorithm": "xorshift64-star-v1",
+    "seed_domain": "0..1024",
+    "scheduler_ordering": "ordered pair (virtual_tick, insertion_ordinal)",
+    "replay_key": "(exact_commit_sha, seed)",
+    "replay_artifact_schema": "xenia-effect-lifecycle-replay-v1",
+    "replay_artifact_fields": [
+      "GITHUB_SHA_or_XENIA_TEST_COMMIT",
+      "seed",
+      "initial_authority_epoch",
+      "operation_id",
+      "context_digest",
+      "first_violated_invariant",
+      "ordered_event_schedule",
+      "final_state"
+    ],
+    "failure_artifact_output": "panic_text_in_test_log",
+    "schedule_diversity_test": {
+      "path": "crates/xenia-peer-core/tests/deterministic_fault_sim.rs",
+      "test_name": "seeded_campaign_reports_unique_schedule_shapes_not_only_seed_count",
+      "status": "written_not_compiled_or_run",
+      "asserts_unique_shapes": 5,
+      "asserts_population_counts": [
+        64,
+        64,
+        128,
+        256,
+        512
+      ]
+    }
+  },
+  "claim_boundary": {
+    "qualifies": [
+      "model-level deterministic event ordering",
+      "admitted-versus-attempted recovery distinction",
+      "conservative UNKNOWN recovery",
+      "UNKNOWN retry rejection",
+      "revoke-versus-begin-dispatch linearization outcomes",
+      "stable operation identity context binding",
+      "transport acceptance distinct from peer receipt and application observation",
+      "model-level append versus sync fault separation",
+      "fail-closed replay on injected torn journal tail",
+      "effect invocation only after successful Attempted sync",
+      "reference model exercises per-operation WAL admission capability staleness and one-shot use",
+      "Reference A3 model exercises witness-anchored Attempted gating and conservative crash recovery"
+    ],
+    "does_not_qualify": [
+      "production WAL durability or fsync semantics",
+      "production dispatch-gate correctness",
+      "network or QUIC behavior",
+      "filesystem corruption, torn writes, ENOSPC or sync errors",
+      "process or VM snapshot rollback resistance",
+      "real throughput, tail latency or hardware performance",
+      "end-to-end Xenia integration",
+      "actual filesystem or block-device atomicity guarantees",
+      "power-loss persistence semantics of any production filesystem",
+      "production capability construction/private-field guarantees are enforced by Rust type/API and separate production tests, not proven by this model",
+      "Production witness backend, live A3 effect-owner integration, and proof of owner-side exactly-once semantics"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "DFX-001",
+      "name": "crash-after-admission-before-attempt",
+      "expected": "RecoveredUnattempted",
+      "assert": [
+        "same_operation_identity_retained",
+        "no_effect_invocation"
+      ]
+    },
+    {
+      "id": "DFX-002",
+      "name": "crash-after-attempt-before-owner-result",
+      "expected": "Unknown",
+      "assert": [
+        "no_automatic_retry",
+        "no_new_operation_identity"
+      ]
+    },
+    {
+      "id": "DFX-003",
+      "name": "unknown-retry-attempt",
+      "expected": "Rejected",
+      "assert": [
+        "effect_invocation_count_unchanged"
+      ]
+    },
+    {
+      "id": "DFX-004",
+      "name": "revoke-before-begin-dispatch",
+      "expected": "NotCommitted",
+      "assert": [
+        "effect_invocation_count_zero"
+      ]
+    },
+    {
+      "id": "DFX-005",
+      "name": "begin-dispatch-before-revoke",
+      "expected": "InFlightMayResolveAfterRevoke",
+      "assert": [
+        "single_effect_invocation",
+        "no_false_not_committed"
+      ]
+    },
+    {
+      "id": "DFX-006",
+      "name": "partial-write-after-revoke-of-prior-inflight",
+      "expected": "Unknown",
+      "assert": [
+        "unknown_barrier_preserved"
+      ]
+    },
+    {
+      "id": "DFX-007",
+      "name": "transport-accepted-without-peer-receipt",
+      "expected": "TransportAccepted",
+      "assert": [
+        "peer_received_false",
+        "application_observed_false"
+      ]
+    },
+    {
+      "id": "DFX-008",
+      "name": "peer-receipt-without-application-observation",
+      "expected": "PeerReceived",
+      "assert": [
+        "application_observed_false"
+      ]
+    },
+    {
+      "id": "DFX-009",
+      "name": "same-id-same-context-admission",
+      "expected": "Idempotent",
+      "assert": [
+        "no_second_wal_admission_record"
+      ]
+    },
+    {
+      "id": "DFX-010",
+      "name": "same-id-different-context-admission",
+      "expected": "FailClosed",
+      "assert": [
+        "identity_mismatch_rejected"
+      ]
+    },
+    {
+      "id": "DFX-011",
+      "name": "same-seed-replay",
+      "expected": "ByteEquivalentTrace",
+      "assert": [
+        "same_events",
+        "same_results",
+        "same_final_state"
+      ]
+    },
+    {
+      "id": "DFX-012",
+      "name": "seeded-revoke-begin-schedule-campaign",
+      "expected": "BothLinearizationOrdersCovered",
+      "assert": [
+        "begin_first_invokes_once",
+        "revoke_first_invokes_zero"
+      ]
+    },
+    {
+      "id": "DFX-013",
+      "name": "crash-after-durable-owner-acceptance-before-peer-receipt",
+      "expected": "TransportAccepted",
+      "assert": [
+        "owner-outcome-replayed",
+        "peer_receipt_not_inferred"
+      ]
+    },
+    {
+      "id": "DFX-014",
+      "name": "crash-after-peer-receipt-before-application-observation",
+      "expected": "PeerReceived",
+      "assert": [
+        "peer_receipt_replayed",
+        "application_observation_not_inferred"
+      ]
+    },
+    {
+      "id": "DFX-015",
+      "name": "crash-after-application-observation",
+      "expected": "ApplicationObserved",
+      "assert": [
+        "terminal_observation_replayed"
+      ]
+    },
+    {
+      "id": "DFX-016",
+      "name": "wal-admission-append-failure",
+      "expected": "NoAdmission",
+      "assert": [
+        "no_effect_invocation",
+        "no_durable_record"
+      ]
+    },
+    {
+      "id": "DFX-017",
+      "name": "attempt-sync-fails-before-durable-commit",
+      "expected": "RecoveredUnattempted",
+      "assert": [
+        "no_effect_invocation",
+        "pending_attempt_discarded_on_crash",
+        "same_id_may_resume_after_fresh_authority_check"
+      ]
+    },
+    {
+      "id": "DFX-018",
+      "name": "attempt-sync-errors-after-durable-commit",
+      "expected": "ConservativeUnknown",
+      "assert": [
+        "no_effect_invocation",
+        "durable_attempt_replayed",
+        "automatic_retry_blocked"
+      ]
+    },
+    {
+      "id": "DFX-019",
+      "name": "attempt-sync-success-precedes-effect-invocation",
+      "expected": "EffectMayBeInvoked",
+      "assert": [
+        "durable_attempt_before_effect",
+        "crash_after_invocation_recovers_unknown"
+      ]
+    },
+    {
+      "id": "DFX-020",
+      "name": "torn-or-corrupt-wal-tail",
+      "expected": "FailClosed",
+      "assert": [
+        "no_mutation_capability",
+        "journal_replay_rejected"
+      ]
+    },
+    {
+      "id": "DFX-021",
+      "name": "failure-artifact-is-self-contained",
+      "expected": "ReplayableArtifact",
+      "assert": [
+        "commit_sha_field",
+        "seed_field",
+        "initial_state",
+        "ordered_events",
+        "first_invariant",
+        "final_state"
+      ]
+    },
+    {
+      "id": "DFX-022",
+      "name": "admission-capability-stale-after-attempted-transition",
+      "expected": "StaleAdmissionRejected",
+      "assert": [
+        "token_snapshot_was_admitted",
+        "wal_state_advances_to_attempted",
+        "same_token_cannot_prepare_dispatch"
+      ]
+    },
+    {
+      "id": "DFX-023",
+      "name": "unrelated-journal-append-does-not-invalidate-capability",
+      "expected": "CapabilityRemainsValid",
+      "assert": [
+        "target_operation_snapshot_unchanged",
+        "admission_event_witness_unchanged",
+        "global_journal_head_may_advance"
+      ]
+    },
+    {
+      "id": "DFX-024",
+      "name": "duplicate-capabilities-consume-one-dispatch-permit",
+      "expected": "SinglePermit",
+      "assert": [
+        "same_operation_can_mint_equivalent_tokens_while_admitted",
+        "first_token_prepare_succeeds",
+        "second_token_prepare_is_duplicate"
+      ]
+    },
+    {
+      "id": "DFX-025",
+      "name": "authority-epoch-change-stales_unattempted_capability",
+      "expected": "StaleAuthorityRejected",
+      "assert": [
+        "capability_binds_exact_authority_epoch",
+        "revocation_advances_epoch",
+        "no_permit_after_epoch_change"
+      ]
+    },
+    {
+      "id": "DFX-026",
+      "name": "a3-owner-requires-attempted-record-in-witness-prefix",
+      "expected": "AnchoredAttemptCapability",
+      "assert": [
+        "state_attempted_before_anchor",
+        "exact_operation_id_and_context_bound",
+        "witness_cas_generation_increments"
+      ]
+    },
+    {
+      "id": "DFX-027",
+      "name": "a3-unanchored-attempt-suffix-blocks-owner",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "witness_unavailable_or_prefix_unanchored",
+        "attempt_capability_not_minted",
+        "owner_invocation_count_zero"
+      ]
+    },
+    {
+      "id": "DFX-028",
+      "name": "a3-live-witness-revalidation-before-owner",
+      "expected": "OneOwnerInvocation",
+      "assert": [
+        "capability_revalidates_current_witness",
+        "one_shot_move_only_permit",
+        "duplicate_or_stale_use_rejected"
+      ]
+    },
+    {
+      "id": "DFX-029",
+      "name": "a3-witness-disappears-after-capability-mint",
+      "expected": "OwnerNotInvoked",
+      "assert": [
+        "live_witness_load_fails",
+        "owner_invocation_count_zero",
+        "no_fallback_to_cached_checkpoint"
+      ]
+    },
+    {
+      "id": "DFX-030",
+      "name": "a3-crash-after-attempt-anchor-before-owner",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "attempted_anchor_is_preserved",
+        "capability_lost_on_restart",
+        "unknown_blocks_auto_retry"
+      ]
+    },
+    {
+      "id": "DFX-031",
+      "name": "a3-crash-after-owner-effect-before-receipt",
+      "expected": "UnknownAfterReopen",
+      "assert": [
+        "owner_invocation_count_one",
+        "receipt_missing",
+        "unknown_requires_reconciliation",
+        "no_auto_retry"
+      ]
+    }
+  ],
+  "campaign": {
+    "ordinary_ci": {
+      "seed_count": 1024,
+      "replays_per_seed": 2,
+      "maximum_events_per_schedule": 9,
+      "required": true,
+      "unique_event_schedule_shapes": 5,
+      "schedule_shape_counts": {
+        "revoke_first": 512,
+        "begin_dispatch_owner_unknown": 256,
+        "owner_accepted_no_peer_receipt": 128,
+        "peer_receipt_no_application_observation": 64,
+        "peer_receipt_application_observed": 64
+      },
+      "schedule_diversity_basis": "exact_xorshift64_star_reproduction_of_seed_selector; 1024 seeds, not 1024 unique interleavings"
+    },
+    "nightly_extension": {
+      "seed_count": 100000,
+      "status": "planned_not_implemented",
+      "required": false
+    },
+    "next_scheduler_increment": {
+      "status": "planned_not_implemented",
+      "requirements": [
+        "legal_partial_order_generation_with_explicit_happens_before_constraints",
+        "multi_operation_interleavings",
+        "duplicate_and_delayed_receipt_schedules",
+        "revocation_at_each_admission_attempt_dispatch_boundary",
+        "crash_cut_point_after_each_append_sync_owner_call_and_receipt",
+        "canonical_schedule_hashes",
+        "partial_order_reduction_only_for_proven_independent_events"
+      ]
+    }
+  },
+  "correctness_invariants": {
+    "effect_invocations_per_operation_id_at_most_one": 1,
+    "unknown_automatic_retries": 0,
+    "stale_authority_dispatches_after_revoke_wins": 0,
+    "same_id_different_context_acceptances": 0,
+    "transport_acceptance_implies_peer_receipt": false,
+    "peer_receipt_implies_application_observation": false,
+    "seeded_trace_replay_mismatches": 0
+  },
+  "mutation_controls": {
+    "retry_unknown": "planned_not_implemented",
+    "allow_stale_epoch_begin": "planned_not_implemented",
+    "alias_same_id_different_context": "planned_not_implemented",
+    "treat_transport_acceptance_as_peer_receipt": "planned_not_implemented",
+    "drop_durable_attempt_marker": "planned_not_implemented",
+    "drop_wal_suffix": "planned_not_implemented",
+    "accept_stale_witness_generation": "planned_not_implemented"
+  },
+  "metrics": [
+    "seed_schedules_executed",
+    "unique_transition_edges_covered",
+    "time_to_replay_known_counterexample",
+    "first_violated_invariant",
+    "model_runtime_cpu_time",
+    "append_failure_schedules",
+    "sync_failure_before_commit_schedules",
+    "sync_failure_after_commit_schedules",
+    "corrupt_tail_rejections",
+    "unique_event_schedule_shapes",
+    "canonical_schedule_hashes",
+    "partial_order_coverage",
+    "pairwise_event_order_coverage",
+    "crash_cut_point_coverage",
+    "multi_operation_interleavings",
+    "registered_mutants_killed",
+    "schedule_shape_population_counts_asserted_by_test"
+  ],
+  "measurement_policy": {
+    "status_until_executed": "preregistered_unmeasured",
+    "production_latency_comparison": "forbidden_for_model_only_results",
+    "synthetic_and_physical_results": "reported_separately",
+    "raw_seed_and_trace_artifacts": "required_for_any_counterexample"
+  },
+  "integration_prerequisites": [
+    "xenia-peer#556: unify canonical operation identity across WAL and dispatch",
+    "xenia-peer#554: verified WAL-to-dispatch recovery projection",
+    "xenia-peer#545: live effect-owner integration",
+    "xenia-peer#552: independent WAL head witness semantics",
+    "xenia-peer#553: canonical Mycelix checkpoint interop"
+  ],
+  "does_not_qualify": [
+    "production WAL durability or fsync semantics",
+    "production dispatch-gate correctness",
+    "network or QUIC behavior",
+    "filesystem corruption, torn writes, ENOSPC or sync errors",
+    "process or VM snapshot rollback resistance",
+    "real throughput, tail latency or hardware performance",
+    "end-to-end Xenia integration",
+    "actual filesystem or block-device atomicity guarantees",
+    "power-loss persistence semantics of any production filesystem"
+  ],
+  "future_production_metrics": {
+    "tier_qualified_outcome_throughput": "operations reaching the evidence-complete terminal outcome required by the operation assurance tier per wall-clock second",
+    "report_alongside": [
+      "raw_transport_throughput",
+      "false_success_rate",
+      "duplicate_effect_rate",
+      "unknown_fraction",
+      "unknown_age_p50_p95_p99",
+      "reconciliation_latency_p95_p99",
+      "evidence_bytes_per_operation",
+      "cpu_per_qualified_outcome",
+      "fsync_and_checkpoint_latency",
+      "user_visible_latency_overhead"
+    ],
+    "targets": {
+      "false_success_rate": 0,
+      "duplicate_effect_rate": 0
+    },
+    "comparison_rule": "Compare only matched effect boundaries and assurance tiers; model-only metrics are not production TQOT."
+  },
+  "tooling_recommendations": [
+    {
+      "tool": "custom_xenia_reference_model",
+      "role": "pure effect lifecycle semantics and stable replay artifacts",
+      "dependency": "test-only local code"
+    },
+    {
+      "tool": "loom",
+      "role": "bounded exhaustive concurrency primitives",
+      "dependency": "dev-only"
+    },
+    {
+      "tool": "shuttle",
+      "version": "0.9.10",
+      "role": "randomized concurrency schedules with deterministic replay",
+      "dependency": "dev-only; not a proof"
+    },
+    {
+      "tool": "turmoil",
+      "version": "0.7.2",
+      "role": "virtual hosts/time/TCP network and simulated filesystem exploration",
+      "dependency": "dev-only; real filesystem qualification remains separate"
+    },
+    {
+      "tool": "real_nemesis_tests",
+      "role": "actual process, filesystem, QUIC, VM restore and physical effect-owner failures",
+      "dependency": "separate native/Nix/CI lanes"
+    }
+  ]
+}
