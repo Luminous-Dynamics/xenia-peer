@@ -255,8 +255,8 @@ fn visit_provenance(
     }
 
     match colors.get(&claim_id) {
-        Some(1) => return Err(VerifyError::ProvenanceCycle),
-        Some(2) => return Ok(()),
+        Some(&1) => return Err(VerifyError::ProvenanceCycle),
+        Some(&2) => return Ok(()),
         _ => {}
     }
 
