@@ -18,7 +18,7 @@
     "semantic_reference_model": {
       "path": "crates/xenia-peer-core/tests/effect_evidence_claim_model.rs",
       "kind": "test_only_semantic_oracle",
-      "test_count": 28,
+      "test_count": 30,
       "status": "written_not_compiled_or_run",
       "uses_real_cryptography": false,
       "uses_real_wal": false,
@@ -38,8 +38,16 @@
         "provenance_cycle_and_depth_limits",
         "duplicate_claim_and_parent_identifiers",
         "conflicting_owner_outcomes_by_attempt_generation",
-        "exact_claim_type_non_implication"
-      ]
+        "exact_claim_type_non_implication",
+        "per_claim_provenance_parent_fanout_limit",
+        "total_provenance_parent_edge_budget"
+      ],
+      "graph_limits": {
+        "maximum_claims": 32,
+        "maximum_depth": 8,
+        "maximum_parents_per_claim": 8,
+        "maximum_total_parent_edges": 64
+      }
     },
     "claim_id_test_representation": "u64_local_test_ids_not_wire_digests",
     "cryptographic_validation": "not_implemented",
@@ -239,7 +247,9 @@
     "accept_provenance_cycle": "covered_by_reference_test",
     "accept_conflicting_owner_outcomes": "covered_by_reference_test",
     "downgrade_verifier_rule_set": "covered_by_reference_test",
-    "treat_scitt_receipt_as_statement_truth": "planned_not_implemented"
+    "treat_scitt_receipt_as_statement_truth": "planned_not_implemented",
+    "accept_excessive_provenance_fanout": "covered_by_reference_test",
+    "accept_excessive_total_provenance_edges": "covered_by_reference_test"
   },
   "correctness_targets": {
     "false_claim_promotion": 0,
@@ -320,7 +330,7 @@
     "xenia-peer#563"
   ],
   "tests": {
-    "implemented_reference_test_count": 28,
+    "implemented_reference_test_count": 30,
     "compile_status": "not_run",
     "runtime_status": "not_run",
     "exact_head_ci_required": true
