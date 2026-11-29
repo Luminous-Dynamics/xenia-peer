@@ -1,6 +1,6 @@
 {
-  "schema": "xenia-external-interaction-benchmark/v1",
-  "status": "preregistered_workloads_no_measured_results",
+  "schema": "xenia-external-interaction-benchmark/v1.1",
+  "status": "preregistered_workloads_dual_clock_no_measured_results",
   "issue": 543,
   "systems": [
     {
@@ -50,7 +50,16 @@
     "host_application_visible_response",
     "host_capture_to_client_photon",
     "video_quality_and_goodput_at_matched_quality",
-    "control_event_loss_duplication_reordering_and_staleness"
+    "control_event_loss_duplication_reordering_and_staleness",
+    "input_to_first_correct_visible_response_p50_p95_p99_p999",
+    "input_to_correct_application_effect_p50_p95_p99_p999_where_independently_observed",
+    "input_to_policy_tier_evidence_complete_p50_p95_p99_p999",
+    "signed_assurance_lag_evidence_complete_minus_first_visible_response",
+    "useful_interaction_goodput",
+    "tier_qualified_outcome_throughput_by_A0_A1_A2_A3",
+    "false_finished_rate_for_protected_operations",
+    "unknown_fraction_age_and_reconciliation_latency_by_tier",
+    "cpu_bytes_memory_and_energy_per_correct_and_evidence_complete_outcome"
   ],
   "proposed_targets": {
     "wired_1080p60_lan": {
@@ -261,6 +270,31 @@
       "id": "XEB-026",
       "name": "product-overlay-metric-definition-audit",
       "expected": "no cross-product comparison of non-equivalent counters"
+    },
+    {
+      "id": "XEB-027",
+      "name": "A1-input-dual-clock-platform-receipt-and-app-echo",
+      "expected": "visible-response-and-owner-evidence-endpoints-separated"
+    },
+    {
+      "id": "XEB-028",
+      "name": "A2-clipboard-evidence-completion-and-restart",
+      "expected": "owner-receipt-latency-unknown-age-and-reconciliation"
+    },
+    {
+      "id": "XEB-029",
+      "name": "A2-file-publication-evidence-completion-under-bulk-load",
+      "expected": "receiver-publication-tqot-and-assurance-lag"
+    },
+    {
+      "id": "XEB-030",
+      "name": "A3-witness-gated-effect-evidence-completion",
+      "expected": "witness-cas-owner-receipt-and-reconciliation-latency"
+    },
+    {
+      "id": "XEB-031",
+      "name": "a0-media-freshness-without-per-frame-witness",
+      "expected": "stream-quality-without-a3-overhead"
     }
   ],
   "measured_results": null,
@@ -282,5 +316,124 @@
     "no stage_median summation",
     "RDP separate when workload not comparable",
     "no SOTA_claim_without_matched_external_independent_runs"
-  ]
+  ],
+  "dual_clock": {
+    "visible_response": {
+      "timestamp": "first_correct_user_visible_response",
+      "measurement": "external actuator plus photodiode or calibrated camera",
+      "percentiles": [
+        "p50",
+        "p95",
+        "p99",
+        "p999",
+        "max"
+      ]
+    },
+    "evidence_completion": {
+      "timestamp": "all evidence required by the policy-assigned tier is independently verifiable",
+      "percentiles": [
+        "p50",
+        "p95",
+        "p99",
+        "p999",
+        "max"
+      ],
+      "tiers": {
+        "A0": "bounded stream freshness/quality; no per-frame WAL fsync or witness",
+        "A1": "local platform effect-owner receipt; app echo is separate",
+        "A2": "durable admission and Attempted plus owner receipt; receiver publication separate",
+        "A3": "A2 plus independent Attempted anchor, authenticated owner outcome and required reconciliation"
+      }
+    },
+    "assurance_lag": {
+      "formula": "t_evidence_complete - t_first_correct_visible_response",
+      "signed": true,
+      "preserve_negative_values": true,
+      "report_percentiles": [
+        "p50",
+        "p95",
+        "p99",
+        "p999",
+        "max"
+      ]
+    }
+  },
+  "effect_assurance_track": {
+    "workloads": [
+      {
+        "id": "EAT-001",
+        "class": "A1-input",
+        "boundary": "local platform owner receipt; optional app echo"
+      },
+      {
+        "id": "EAT-002",
+        "class": "A2-clipboard",
+        "boundary": "local clipboard owner receipt; no clipboard content in evidence"
+      },
+      {
+        "id": "EAT-003",
+        "class": "A2-file-publication",
+        "boundary": "receiver digest verification plus no-clobber final publication receipt"
+      },
+      {
+        "id": "EAT-004",
+        "class": "A3-privileged-effect",
+        "boundary": "independent Attempted anchor plus owner outcome/reconciliation; not implemented unless real APIs exist"
+      },
+      {
+        "id": "EAT-005",
+        "class": "A0-media",
+        "boundary": "frame freshness/decode/render; no per-frame A3 witness"
+      }
+    ],
+    "operation_concurrency": [
+      1,
+      8,
+      32,
+      128
+    ],
+    "fault_conditions": [
+      "nominal",
+      "90pct-bottleneck",
+      "loss-reorder",
+      "slow-owner",
+      "crash-after-invoke",
+      "restart-reconcile"
+    ],
+    "unsupported_capabilities": "report_not_available_not_success"
+  },
+  "new_correctness_metrics": {
+    "false_finished_rate_protected_A1_A2_A3_target": 0,
+    "duplicate_effect_rate_target": 0,
+    "silent_accepted_control_loss_target": 0,
+    "unbounded_unknown_growth_target": false,
+    "automatic_unknown_retry_target": 0
+  },
+  "cost_metrics": [
+    "cpu_seconds_per_correct_outcome",
+    "cpu_seconds_per_evidence_complete_outcome",
+    "bytes_per_correct_outcome",
+    "bytes_per_evidence_complete_outcome",
+    "joules_per_correct_outcome_where_metered",
+    "storage_syncs_per_A2_A3_outcome",
+    "witness_calls_per_A3_outcome"
+  ],
+  "statistical_policy": {
+    "latency_runs_per_principal_cell": 30,
+    "zero_failure_interpretation": "For N independent Bernoulli trials, approximate one-sided 95% upper bound is 3/N; repeated seeds/correlated failures are not independent.",
+    "safety_claims": "Use invariants, exact history checking, hostile mutation tests and separate long-running physical fault campaigns; do not infer safety from 30 latency repetitions.",
+    "winner_selection": "Publish a Pareto frontier; do not collapse latency, TQOT, quality, cost and assurance into one unweighted scalar."
+  },
+  "competitive_scope": {
+    "ux_comparators": [
+      "Sunshine+Moonlight",
+      "Parsec",
+      "Microsoft RDP"
+    ],
+    "assurance_references": [
+      "Temporal",
+      "Kafka"
+    ],
+    "rule": "Durable workflow/messaging references are not remote-desktop latency competitors; compare only matched effect boundaries with preregistered owner semantics."
+  }
 }
