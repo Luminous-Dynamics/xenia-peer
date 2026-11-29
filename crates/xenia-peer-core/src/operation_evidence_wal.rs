@@ -942,9 +942,9 @@ impl DurableOperationEvidenceJournal {
         }
         if snapshot.context.session_fingerprint != self.session_fingerprint
             || snapshot.context.authority_epoch.is_none()
-            || self.last_operation_sequence.is_none_or(|high_water| {
-                snapshot.operation_sequence > high_water
-            })
+            || self
+                .last_operation_sequence
+                .is_none_or(|high_water| snapshot.operation_sequence > high_water)
         {
             return Err(DurableOperationJournalError::ReplayDivergence);
         }
@@ -995,8 +995,7 @@ impl DurableOperationEvidenceJournal {
             }
             previous_sequence = snapshot.operation_sequence;
         }
-        if snapshots.len() != self.operation_ids.len()
-            || seen_ids.len() != self.operation_ids.len()
+        if snapshots.len() != self.operation_ids.len() || seen_ids.len() != self.operation_ids.len()
         {
             return Err(DurableOperationJournalError::ReplayDivergence);
         }
@@ -1587,8 +1586,7 @@ mod tests {
         let path = directory.join("projection.wal");
         let session = [0x5A; 32];
         {
-            let mut journal =
-                DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
+            let mut journal = DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
             let _projection = journal.verified_projection().unwrap();
             assert!(matches!(
                 journal.verified_projection(),
