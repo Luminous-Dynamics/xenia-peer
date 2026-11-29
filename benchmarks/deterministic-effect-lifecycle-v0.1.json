@@ -353,12 +353,33 @@
       "seed_count": 1024,
       "replays_per_seed": 2,
       "maximum_events_per_schedule": 9,
-      "required": true
+      "required": true,
+      "unique_event_schedule_shapes": 5,
+      "schedule_shape_counts": {
+        "revoke_first": 512,
+        "begin_dispatch_owner_unknown": 256,
+        "owner_accepted_no_peer_receipt": 128,
+        "peer_receipt_no_application_observation": 64,
+        "peer_receipt_application_observed": 64
+      },
+      "schedule_diversity_basis": "exact_xorshift64_star_reproduction_of_seed_selector; 1024 seeds, not 1024 unique interleavings"
     },
     "nightly_extension": {
       "seed_count": 100000,
       "status": "planned_not_implemented",
       "required": false
+    },
+    "next_scheduler_increment": {
+      "status": "planned_not_implemented",
+      "requirements": [
+        "legal_partial_order_generation_with_explicit_happens_before_constraints",
+        "multi_operation_interleavings",
+        "duplicate_and_delayed_receipt_schedules",
+        "revocation_at_each_admission_attempt_dispatch_boundary",
+        "crash_cut_point_after_each_append_sync_owner_call_and_receipt",
+        "canonical_schedule_hashes",
+        "partial_order_reduction_only_for_proven_independent_events"
+      ]
     }
   },
   "correctness_invariants": {
@@ -388,7 +409,14 @@
     "append_failure_schedules",
     "sync_failure_before_commit_schedules",
     "sync_failure_after_commit_schedules",
-    "corrupt_tail_rejections"
+    "corrupt_tail_rejections",
+    "unique_event_schedule_shapes",
+    "canonical_schedule_hashes",
+    "partial_order_coverage",
+    "pairwise_event_order_coverage",
+    "crash_cut_point_coverage",
+    "multi_operation_interleavings",
+    "registered_mutants_killed"
   ],
   "measurement_policy": {
     "status_until_executed": "preregistered_unmeasured",
