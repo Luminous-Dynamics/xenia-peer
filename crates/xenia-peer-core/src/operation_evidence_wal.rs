@@ -1597,8 +1597,7 @@ mod tests {
         // A fresh process/open replays the durable journal and may construct
         // exactly one new gate projection for its new in-memory gate owner.
         {
-            let mut journal =
-                DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
+            let mut journal = DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
             let projection = journal.verified_projection().unwrap();
             assert!(projection.snapshots().is_empty());
         }
