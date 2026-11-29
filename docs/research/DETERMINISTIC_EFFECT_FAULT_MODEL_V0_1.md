@@ -35,7 +35,11 @@ Attempted + revoke wins before begin_dispatch
   -> NotCommitted
 ```
 
-The test scheduler orders events by (virtual_tick, insertion_ordinal). Two events at the same tick therefore have an explicit, replayable order. A seed selects which side wins the revoke/begin race. The test campaign runs 1,024 seeds and repeats each seed to assert exact trace and final-state equality. If a replay or lifecycle invariant fails, the test panic includes a compact line-oriented artifact with the CI commit SHA (GITHUB_SHA, or XENIA_TEST_COMMIT for local replay), seed, initial state, operation ID, context digest, ordered events, first violated invariant and final state.
+The test scheduler orders events by (virtual_tick, insertion_ordinal). Two events at the same tick therefore have an explicit, replayable order. A seed selects among a small number of fixed branch outcomes. The test campaign runs 1,024 seeds and repeats each seed to assert exact trace and final-state equality; this is a replay campaign, not 1,024 unique interleavings.
+
+**Schedule-diversity calibration:** reproducing the exact xorshift64* seed-selection logic over seeds 0..1023 yields five distinct event-schedule shapes: 512 revoke-first; 256 begin-dispatch then owner-UNKNOWN; 128 owner-accepted without peer receipt; 64 peer-receipt without application observation; and 64 peer-receipt with application observation. Thus the existing campaign provides repeated deterministic coverage of five templates and both sides of the critical revoke/dispatch ordering. It does not yet enumerate the full legal partial-order space, vary multiple concurrent operations, or systematically place a crash at every event/I/O cut point. The seed count must not be reported as the number of unique schedules.
+
+A replay or lifecycle invariant failure includes a compact line-oriented artifact with the CI commit SHA (GITHUB_SHA, or XENIA_TEST_COMMIT for local replay), seed, initial state, operation ID, context digest, ordered events, first violated invariant and final state.
 
 The model makes three important boundaries explicit:
 
@@ -44,6 +48,10 @@ The model makes three important boundaries explicit:
 3. **Transport acceptance is not remote observation.** TransportAccepted, PeerReceived and ApplicationObserved are separate states. No layer may silently promote one into another.
 
 The effect-invocation counter belongs to the external test oracle and survives simulated process restart. It is therefore capable of detecting a duplicate invocation even when the simulated process loses all volatile state.
+
+### Schedule-diversity limit and next expansion
+
+The five-template limit is acceptable for v0.1's narrow smoke/reference purpose, but it is not the end-state fault campaign. The next scheduler increment should generate legal event partial orders subject to explicit happens-before constraints, then apply partial-order reduction only when independence is demonstrated. It should vary at least two operations sharing a session/authority epoch, duplicate and delayed receipts, revocation around each admission/attempt/dispatch boundary, and crashes before/after every durable append, sync, owner call and receipt. Each trace should have a canonical schedule hash and report distinct schedules, transition/pairwise-order coverage, crash-cut coverage, state coverage and mutation kills. A large seed count without schedule novelty or measured coverage is not a substitute for these metrics.
 
 ## What is deliberately not claimed
 
