@@ -913,6 +913,27 @@ fn stable_operation_id_is_idempotent_only_for_the_same_context() {
 }
 
 #[test]
+fn seeded_campaign_reports_unique_schedule_shapes_not_only_seed_count() {
+    let mut shape_counts = BTreeMap::<String, usize>::new();
+
+    for seed in 0..1_024 {
+        let report = run_seeded_trace(seed);
+        let shape = report
+            .trace
+            .iter()
+            .map(|(_, _, event, _)| format!("{event:?}"))
+            .collect::<Vec<_>>()
+            .join("|");
+        *shape_counts.entry(shape).or_insert(0) += 1;
+    }
+
+    assert_eq!(shape_counts.len(), 5);
+    let mut observed_counts = shape_counts.values().copied().collect::<Vec<_>>();
+    observed_counts.sort_unstable();
+    assert_eq!(observed_counts, vec![64, 64, 128, 256, 512]);
+}
+
+#[test]
 fn seeded_fault_schedules_are_exactly_replayable_and_preserve_invariants() {
     let mut saw_unknown = false;
     let mut saw_not_committed = false;
