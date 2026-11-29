@@ -209,3 +209,104 @@ Missing proof remains missing; an asynchronous timeout becomes UNKNOWN, not a gu
 8. Seek independent replication before SOTA or superiority claims.
 
 **Current status:** no comparative hardware runs, external input-to-photon measurements, or superiority results are claimed by this document.
+
+
+## 11. Dual-clock benchmark: interaction response versus evidence completion
+
+The input-to-photon endpoint remains the primary physical responsiveness measure. Xenia adds a separate, policy-aware endpoint for state-changing effects: **time to evidence-complete outcome**.
+
+These answer different questions and must never be collapsed into one latency number.
+
+### Clock A — interaction response
+
+`t_visible` is the first correct user-visible response corresponding to a physical input trigger. Prefer the external actuator/photodiode method defined above. For tasks whose result is not visual, use a separately specified, instrumented application response endpoint and do not mix it into the photon distribution.
+
+Report input-to-first-correct-visible-response p50/p95/p99/p999, maximum, misses, invalid triggers and calibration uncertainty.
+
+### Clock B — evidence completion
+
+`t_evidence` is when the evidence required by the operation's *policy-assigned assurance tier* is complete and independently verifiable. It is not when a local UI spinner disappears, a network request returns, or an arbitrary status field says success.
+
+For matched Xenia workloads, preregister the tier contract before running:
+
+| Tier | Workload class | Evidence-complete boundary |
+|---|---|---|
+| A0 | Frames, audio, telemetry | Bounded stream delivery/freshness/quality contract; no per-frame WAL fsync or remote witness |
+| A1 | Reversible input interaction | Local platform effect-owner receipt; application echo is a separate, stronger observation |
+| A2 | Clipboard mutation, file publication, configuration change | Durable admission and Attempted barrier plus owner-issued commit/not-committed/UNKNOWN receipt; receiver publication is separate |
+| A3 | Privileged or irreversible effect | A2 requirements plus independently anchored Attempted event, authenticated owner outcome and required reconciliation |
+
+The benchmark must not infer a tier from a caller-supplied label. The trusted policy decision fixes the tier and exact operation scope. An adapter that cannot establish its commit point or reconcile ambiguity is reported as unsupported/UNKNOWN, not as an automatic failure or success.
+
+### Assurance lag
+
+For operations with both a visual response and a required evidence result, report the signed interval:
+
+`assurance_lag = t_evidence - t_visible`
+
+A negative value means the required evidence completed before the first correct visible response. A positive value means the UI became responsive before the evidence contract was complete. Preserve the sign in raw data; publish p50/p95/p99/p999 and maximum. Do not clamp negative values to zero.
+
+Report, separately:
+
+- input trigger to first correct visible response;
+- input trigger to independently observed application effect, where such an observer exists;
+- input trigger to policy-tier evidence completion;
+- assurance lag between the visible and evidence-complete endpoints;
+- UNKNOWN fraction, age distribution and reconciliation latency.
+
+### False-finished rate
+
+Measure the fraction of protected operations that the product presents as complete before their required evidence contract is satisfied. The target is zero for protected A1/A2/A3 state-changing operations. This is a UI/state-machine semantic check, not a claim about frame animation. A0 streaming uses freshness, drop and decode/render metrics instead.
+
+### Useful interaction goodput and TQOT
+
+Report both:
+
+- **Useful interaction goodput:** correct target interactions completed per second, with explicit workload and target-observer boundary.
+- **Tier-Qualified Outcome Throughput (TQOT):** operations reaching their preregistered evidence-complete terminal outcome per second, by A0/A1/A2/A3.
+
+Always show raw transport requests/frames/bytes beside these outcome metrics. Do not optimize one at the expense of silent loss, false completion, stale state or unbounded UNKNOWN growth.
+
+### Resource and cost accounting
+
+By tier and operation class, measure CPU-seconds, peak/steady memory, bytes sent/received, storage writes/syncs, witness calls, and energy where a calibrated external power meter is available. Derive CPU-seconds, bytes, joules and (where input prices are transparent) dollars per correct outcome and per evidence-complete outcome.
+
+Do not add per-operation witness latency to A0 frames. Do not compare A3 file publication with A0 video frame delivery as if the outcomes were equivalent.
+
+## 12. Matched effect-assurance track
+
+The remote-interaction comparators (Sunshine/Moonlight, Parsec and RDP) remain in the physical UX track. Effect assurance is a separate protocol/application track. A system is scored only on a workload it actually supports and only at a matched semantic boundary.
+
+Use these workload groups:
+
+1. **A1 input:** one input ID, one local platform owner call, optional independent target-app echo. Record whether the owner can report partial application and whether duplicate invocation is detectable.
+2. **A2 clipboard:** exact direction and scoped resource digest, local set/read owner receipt, process restart and repeated request. Never disclose clipboard content in the evidence artifact.
+3. **A2 file publication:** stable transfer/operation identity, chunk deduplication, final digest, no-clobber publication, receiver receipt and restart/reconciliation.
+4. **A3 effect:** only where a real independent witness and owner-specific commit/reconciliation API exist. Include witness unavailable/conflict/delay, crash after Attempted anchoring, crash after owner invocation, and independent reconciliation. Otherwise label this cell not implemented; do not fabricate a comparator result.
+5. **A0 media:** frame freshness, packet loss, decode/render completion and stale-frame age; no per-frame A3 checkpoint.
+
+For systems that expose no owner receipt or idempotency contract, report that evidence field as not available. Do not infer exactly-once or no-duplicate behavior from a successful HTTP/RPC response.
+
+### Paired experiment design
+
+- Pair identical operation traces, input IDs, effect payload *class* (never protected content), host/client hardware and network profile.
+- Randomize system order and workload order inside each block.
+- Report 1, 8, 32 and 128 concurrent operations where the product supports the concurrency level.
+- Include nominal, 90% bottleneck, loss/reorder, slow-owner, crash-after-invoke and restart/reconcile conditions.
+- Report all failures, setup failures, timeouts, UNKNOWN and unsupported capabilities.
+- Use external measurement for visible response; owner/witness receipts for evidence completion; never use an internal timestamp as the only independent endpoint.
+- Preserve raw traces and exact builds/configuration hashes.
+
+### Statistical and safety interpretation
+
+Thirty repetitions per principal cell are a practical latency/quality starting point, not a rare-event safety proof. For zero observed failures in (N) independent Bernoulli trials, the approximate one-sided 95% upper bound is (3/N); repeated seeds or correlated failures are not independent trials and must not be presented as such. Zero-duplicate and zero-false-success requirements are enforced primarily by state-machine invariants, exact-history checking and hostile mutation tests, then supplemented by long-running randomized and physical fault campaigns.
+
+Do not publish one composite winner score. Publish the Pareto frontier across visible-response latency, evidence-completion latency, useful goodput/TQOT, visual quality, resource cost, UNKNOWN/reconciliation burden and security/sovereignty capabilities. If Xenia improves assurance but loses visual quality, or improves input latency while increasing false-finished outcomes, the trade-off must remain visible.
+
+## 13. Competitive interpretation
+
+Use Sunshine/Moonlight, Parsec and RDP for matched remote interaction where the workload and capabilities are comparable. Use Temporal/Kafka-style durable execution and messaging systems as architectural references for retry and delivery semantics, not as interchangeable remote-desktop latency competitors. Where an application-level wrapper allows a fair same-effect comparison, preregister the exact effect owner, idempotency and recovery semantics first.
+
+Xenia's intended advantage is not a universal claim of being faster than every comparator. It is a jointly measured operating point: responsive interaction, bounded resource use, consent-scoped authority and trustworthy evidence of what the external owner actually did.
+
+**Updated status:** dual-clock and effect-assurance methodology is preregistered in this v0.2 branch. No hardware measurements or comparative superiority results are claimed.
