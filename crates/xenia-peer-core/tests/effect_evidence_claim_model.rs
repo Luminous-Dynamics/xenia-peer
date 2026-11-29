@@ -82,6 +82,8 @@ struct VerifierPolicy {
     max_age_secs: u64,
     max_claims: usize,
     max_graph_depth: usize,
+    max_parents_per_claim: usize,
+    max_total_parent_edges: usize,
     expected_rule_set_version: u16,
     revoked_issuer_keys: BTreeSet<(u64, u64)>,
 }
@@ -92,6 +94,8 @@ enum VerifyError {
     TooManyClaims,
     DuplicateClaimId,
     DuplicateParent,
+    ProvenanceFanoutTooLarge,
+    ParentEdgeBudgetExceeded,
     SignatureInvalid,
     SubjectMismatch,
     UnauthorizedIssuerRole,
@@ -163,6 +167,7 @@ fn verify_claim_set(
     let mut exact_claim_types = BTreeSet::new();
     let mut committed_generations = BTreeSet::new();
     let mut not_committed_generations = BTreeSet::new();
+    let mut total_parent_edges = 0usize;
 
     for (index, claim) in claims.iter().enumerate() {
         if by_id.insert(claim.claim_id, index).is_some() {
@@ -194,6 +199,16 @@ fn verify_claim_set(
         }
         if policy.now_wallclock_secs - claim.issued_at_wallclock_secs > policy.max_age_secs {
             return Err(VerifyError::StaleClaim);
+        }
+
+        if claim.parent_claim_ids.len() > policy.max_parents_per_claim {
+            return Err(VerifyError::ProvenanceFanoutTooLarge);
+        }
+        total_parent_edges = total_parent_edges
+            .checked_add(claim.parent_claim_ids.len())
+            .ok_or(VerifyError::ParentEdgeBudgetExceeded)?;
+        if total_parent_edges > policy.max_total_parent_edges {
+            return Err(VerifyError::ParentEdgeBudgetExceeded);
         }
 
         let mut unique_parents = BTreeSet::new();
@@ -300,6 +315,8 @@ fn test_policy() -> VerifierPolicy {
         max_age_secs: 50,
         max_claims: 32,
         max_graph_depth: 8,
+        max_parents_per_claim: 8,
+        max_total_parent_edges: 64,
         expected_rule_set_version: 1,
         revoked_issuer_keys: BTreeSet::new(),
     }
@@ -644,6 +661,42 @@ fn rejects_provenance_graphs_that_exceed_the_depth_budget() {
     assert_eq!(
         verify_claim_set(&test_subject(), &claims, &policy).err(),
         Some(VerifyError::ProvenanceTooDeep)
+    );
+}
+
+#[test]
+fn rejects_provenance_fanout_above_the_per_claim_budget() {
+    let mut root = test_claim(100, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    let mut claims = Vec::new();
+    for claim_id in 1..=9 {
+        claims.push(test_claim(
+            claim_id,
+            ClaimType::AttemptDurablyRecorded,
+            IssuerRole::WalVerifier,
+        ));
+        root.parent_claim_ids.push(claim_id);
+    }
+    claims.push(root);
+
+    assert_eq!(
+        verify_claim_set(&test_subject(), &claims, &test_policy()).err(),
+        Some(VerifyError::ProvenanceFanoutTooLarge)
+    );
+}
+
+#[test]
+fn rejects_total_provenance_edges_above_the_graph_budget() {
+    let mut first = test_claim(1, ClaimType::AttemptDurablyRecorded, IssuerRole::WalVerifier);
+    first.parent_claim_ids.push(2);
+    let mut second = test_claim(2, ClaimType::OwnerCommitted, IssuerRole::EffectOwner);
+    second.parent_claim_ids.push(3);
+    let third = test_claim(3, ClaimType::AuthorizationAdmitted, IssuerRole::PolicyEngine);
+    let mut policy = test_policy();
+    policy.max_total_parent_edges = 1;
+
+    assert_eq!(
+        verify_claim_set(&test_subject(), &[first, second, third], &policy).err(),
+        Some(VerifyError::ParentEdgeBudgetExceeded)
     );
 }
 
