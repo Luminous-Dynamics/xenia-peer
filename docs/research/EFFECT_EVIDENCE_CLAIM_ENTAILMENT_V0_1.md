@@ -246,7 +246,7 @@ The research branch now contains a test-only Rust integration test at:
 
 - `crates/xenia-peer-core/tests/effect_evidence_claim_model.rs`
 
-The reference oracle currently has 28 tests covering:
+The reference oracle currently has 30 tests covering:
 
 - exact OperationId, context digest, policy digest, authority epoch, assurance tier, lane, direction and resource binding;
 - issuer-role authorization for each claim class;
@@ -255,9 +255,9 @@ The reference oracle currently has 28 tests covering:
 - signature-invalid, revoked-key, future-issued, expired and stale fixtures;
 - conflicting owner outcomes for the same attempt generation;
 - duplicate claim identifiers and duplicate parent edges;
-- missing provenance parents, cycles and graph-depth limits;
+- missing provenance parents, cycles, graph-depth limits, per-claim parent fanout and total parent-edge budgets;
 - exact verifier-rule-set version and evidence-set size limits.
 
-**Important limitation:** the `signature_valid` field is a hostile-fixture seam. This oracle does not perform cryptographic signature verification, canonical serialization, key discovery, delegation validation, real witness verification, or external owner reconciliation. The 64-bit claim identifiers are local test identifiers, not cryptographic digests. The `VerifiedEvidenceSet` is a private test-model result, not a production capability and must never be wired to dispatch.
+**Important limitation:** the `signature_valid` field is a hostile-fixture seam. This oracle does not perform cryptographic signature verification, canonical serialization, key discovery, delegation validation, real witness verification, or external owner reconciliation. The 64-bit claim identifiers are local test identifiers, not cryptographic digests. Provenance traversal is bounded by maximum claims, maximum depth, maximum parents per claim and total parent-edge budget. The `VerifiedEvidenceSet` is a private test-model result, not a production capability and must never be wired to dispatch.
 
 The model tests have been written and read back from GitHub. They have **not been compiled or run in this environment**. The draft PR's exact-head CI must validate Rust syntax, formatting and behavior before this work is treated as an executable pass.
