@@ -1,0 +1,292 @@
+{
+  "schema": "xenia-effect-evidence-claim-entailment-v0.1",
+  "status": "preregistered_unmeasured",
+  "issue": 565,
+  "implementation": {
+    "status": "research_specification_only",
+    "production_code": false,
+    "wal_schema_changed": false,
+    "uses_live_owner_receipts": false,
+    "uses_live_witness": false,
+    "canonical_encoding": "to_be_frozen_after_review",
+    "rule_registry": "closed_versioned_rules",
+    "replay_key": [
+      "exact_commit_sha",
+      "fixture_id",
+      "mutation_id"
+    ]
+  },
+  "claim_types": [
+    "AuthorizationAdmitted",
+    "AttemptDurablyRecorded",
+    "AttemptIndependentlyAnchored",
+    "OwnerCommitted",
+    "OwnerNotCommitted",
+    "OwnerOutcomeUnknown",
+    "LocalTransportAccepted",
+    "PeerReceived",
+    "ApplicationObserved",
+    "JournalPrefixAnchored",
+    "ReconciledNotCommitted",
+    "ReconciledCommitted",
+    "ReconciledObserved"
+  ],
+  "required_non_implications": [
+    [
+      "LocalTransportAccepted",
+      "PeerReceived"
+    ],
+    [
+      "PeerReceived",
+      "ApplicationObserved"
+    ],
+    [
+      "ApplicationObserved",
+      "HumanPerceived"
+    ],
+    [
+      "JournalPrefixAnchored",
+      "OwnerCommitted"
+    ],
+    [
+      "AttemptIndependentlyAnchored",
+      "OwnerInvoked"
+    ],
+    [
+      "ValidSignature",
+      "StatementIsTrue"
+    ],
+    [
+      "MerkleInclusion",
+      "RootIsAuthenticated"
+    ],
+    [
+      "Timeout",
+      "ReconciledNotCommitted"
+    ],
+    [
+      "Restart",
+      "ReconciledNotCommitted"
+    ],
+    [
+      "HigherAssuranceTier",
+      "TierObligationsSatisfied"
+    ]
+  ],
+  "fixtures": [
+    [
+      "ECL-001",
+      "local-transport-is-not-peer-receipt",
+      "reject_promotion"
+    ],
+    [
+      "ECL-002",
+      "peer-receipt-is-not-application-observation",
+      "reject_promotion"
+    ],
+    [
+      "ECL-003",
+      "application-observation-is-not-human-perception",
+      "reject_promotion"
+    ],
+    [
+      "ECL-004",
+      "witness-prefix-does-not-prove-owner-commit",
+      "reject_promotion"
+    ],
+    [
+      "ECL-005",
+      "attempt-anchor-does-not-prove-owner-invocation",
+      "reject_promotion"
+    ],
+    [
+      "ECL-006",
+      "owner-receipt-operation-id-mismatch",
+      "reject"
+    ],
+    [
+      "ECL-007",
+      "owner-receipt-context-digest-mismatch",
+      "reject"
+    ],
+    [
+      "ECL-008",
+      "operation-lane-or-direction-mismatch",
+      "reject"
+    ],
+    [
+      "ECL-009",
+      "policy-or-assurance-tier-mismatch",
+      "reject"
+    ],
+    [
+      "ECL-010",
+      "stale-authority-epoch",
+      "reject"
+    ],
+    [
+      "ECL-011",
+      "revoked-issuer-key",
+      "reject"
+    ],
+    [
+      "ECL-012",
+      "expired-claim",
+      "reject"
+    ],
+    [
+      "ECL-013",
+      "wrong-issuer-role-for-claim-type",
+      "reject"
+    ],
+    [
+      "ECL-014",
+      "stale-or-forked-witness-head",
+      "reject"
+    ],
+    [
+      "ECL-015",
+      "unanchored-wal-suffix",
+      "reject"
+    ],
+    [
+      "ECL-016",
+      "unknown-resolved-by-timeout",
+      "reject"
+    ],
+    [
+      "ECL-017",
+      "unknown-resolved-by-unsigned-operator-assertion",
+      "reject"
+    ],
+    [
+      "ECL-018",
+      "cyclic-provenance-graph",
+      "reject"
+    ],
+    [
+      "ECL-019",
+      "over-depth-or-over-sized-graph",
+      "reject"
+    ],
+    [
+      "ECL-020",
+      "duplicate-witness-counted-as-independent",
+      "reject"
+    ],
+    [
+      "ECL-021",
+      "committed-and-not-committed-conflict",
+      "reject_or_indeterminate"
+    ],
+    [
+      "ECL-022",
+      "rule-set-version-downgrade",
+      "reject"
+    ],
+    [
+      "ECL-023",
+      "scitt-receipt-proves-registration-not-statement-truth",
+      "accept_registration_only"
+    ],
+    [
+      "ECL-024",
+      "offline-valid-evidence-verification",
+      "accept_exact_claims_only"
+    ]
+  ],
+  "mutation_controls": {
+    "promote_local_transport_to_peer_receipt": "planned_not_implemented",
+    "promote_peer_receipt_to_application_observed": "planned_not_implemented",
+    "promote_application_observed_to_human_perceived": "planned_not_implemented",
+    "promote_witness_inclusion_to_owner_commit": "planned_not_implemented",
+    "accept_wrong_operation_id": "planned_not_implemented",
+    "accept_wrong_context_digest": "planned_not_implemented",
+    "accept_wrong_issuer_role": "planned_not_implemented",
+    "ignore_key_revocation_or_expiry": "planned_not_implemented",
+    "accept_stale_witness_generation": "planned_not_implemented",
+    "resolve_unknown_on_timeout": "planned_not_implemented",
+    "accept_provenance_cycle": "planned_not_implemented",
+    "accept_conflicting_owner_outcomes": "planned_not_implemented",
+    "downgrade_verifier_rule_set": "planned_not_implemented",
+    "treat_scitt_receipt_as_statement_truth": "planned_not_implemented"
+  },
+  "correctness_targets": {
+    "false_claim_promotion": 0,
+    "false_terminalization": 0,
+    "wrong_subject_acceptance": 0,
+    "wrong_issuer_role_acceptance": 0,
+    "unknown_automatic_retries": 0,
+    "registered_critical_mutants_killed": 1
+  },
+  "benchmark_dimensions": {
+    "claims_per_operation": [
+      1,
+      8,
+      32,
+      128
+    ],
+    "graph_depth": [
+      1,
+      4,
+      8
+    ],
+    "key_cache": [
+      "cold",
+      "warm"
+    ],
+    "execution_modes": [
+      "online",
+      "offline"
+    ],
+    "percentiles": [
+      "p50",
+      "p95",
+      "p99",
+      "p999"
+    ]
+  },
+  "metrics": [
+    "canonical_parse_latency",
+    "signature_verification_latency",
+    "issuer_role_and_delegation_verification_latency",
+    "witness_merkle_proof_verification_latency",
+    "provenance_graph_verification_latency",
+    "conflict_detection_latency",
+    "policy_decision_latency",
+    "claims_verified_per_second",
+    "cpu_per_verified_claim",
+    "evidence_bytes_per_verified_claim",
+    "tqot_by_assurance_tier",
+    "unknown_count_and_age_by_assurance_tier",
+    "false_claim_promotions",
+    "false_terminalizations",
+    "registered_mutants_killed"
+  ],
+  "comparison_policy": {
+    "standards_references": [
+      "RFC9334",
+      "RFC9943",
+      "RFC9162",
+      "in-toto-attestation"
+    ],
+    "production_sota_claims": "forbidden_until_real_signer_verifier_witness_and_owner_adapters_are_qualified",
+    "model_and_physical_results": "report_separately",
+    "latency_targets": "unassigned_until_pinned_baseline_and_real_service_exist"
+  },
+  "dependencies": [
+    "xenia-peer#531",
+    "xenia-peer#545",
+    "xenia-peer#547",
+    "xenia-peer#552",
+    "xenia-peer#553",
+    "xenia-peer#554",
+    "xenia-peer#556",
+    "xenia-peer#557",
+    "xenia-peer#558",
+    "xenia-peer#560",
+    "xenia-peer#561",
+    "xenia-peer#562",
+    "xenia-peer#563"
+  ]
+}
