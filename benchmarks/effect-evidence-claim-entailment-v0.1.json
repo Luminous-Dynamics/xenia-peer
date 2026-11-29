@@ -14,7 +14,37 @@
       "exact_commit_sha",
       "fixture_id",
       "mutation_id"
-    ]
+    ],
+    "semantic_reference_model": {
+      "path": "crates/xenia-peer-core/tests/effect_evidence_claim_model.rs",
+      "kind": "test_only_semantic_oracle",
+      "test_count": 28,
+      "status": "written_not_compiled_or_run",
+      "uses_real_cryptography": false,
+      "uses_real_wal": false,
+      "uses_live_owner_receipts": false,
+      "uses_live_witness": false,
+      "claim_ids": "u64 test identifiers only; not cryptographic digests",
+      "signature_validation": "synthetic signature_valid fixture seam only",
+      "verifies": [
+        "exact_operation_and_context_subject_binding",
+        "policy_and_assurance_tier_binding",
+        "authority_epoch_lane_direction_resource_binding",
+        "issuer_role_to_claim_type_authorization",
+        "wallclock_freshness_and_expiry",
+        "issuer_key_revocation",
+        "exact_rule_set_version",
+        "parent_reference_integrity",
+        "provenance_cycle_and_depth_limits",
+        "duplicate_claim_and_parent_identifiers",
+        "conflicting_owner_outcomes_by_attempt_generation",
+        "exact_claim_type_non_implication"
+      ]
+    },
+    "claim_id_test_representation": "u64_local_test_ids_not_wire_digests",
+    "cryptographic_validation": "not_implemented",
+    "live_witness_validation": "not_implemented",
+    "owner_reconciliation": "not_implemented"
   },
   "claim_types": [
     "AuthorizationAdmitted",
@@ -196,19 +226,19 @@
     ]
   ],
   "mutation_controls": {
-    "promote_local_transport_to_peer_receipt": "planned_not_implemented",
-    "promote_peer_receipt_to_application_observed": "planned_not_implemented",
-    "promote_application_observed_to_human_perceived": "planned_not_implemented",
-    "promote_witness_inclusion_to_owner_commit": "planned_not_implemented",
-    "accept_wrong_operation_id": "planned_not_implemented",
-    "accept_wrong_context_digest": "planned_not_implemented",
-    "accept_wrong_issuer_role": "planned_not_implemented",
-    "ignore_key_revocation_or_expiry": "planned_not_implemented",
+    "promote_local_transport_to_peer_receipt": "covered_by_reference_test",
+    "promote_peer_receipt_to_application_observed": "covered_by_reference_test",
+    "promote_application_observed_to_human_perceived": "covered_by_reference_test",
+    "promote_witness_inclusion_to_owner_commit": "covered_by_reference_test",
+    "accept_wrong_operation_id": "covered_by_reference_test",
+    "accept_wrong_context_digest": "covered_by_reference_test",
+    "accept_wrong_issuer_role": "covered_by_reference_test",
+    "ignore_key_revocation_or_expiry": "covered_by_reference_test",
     "accept_stale_witness_generation": "planned_not_implemented",
     "resolve_unknown_on_timeout": "planned_not_implemented",
-    "accept_provenance_cycle": "planned_not_implemented",
-    "accept_conflicting_owner_outcomes": "planned_not_implemented",
-    "downgrade_verifier_rule_set": "planned_not_implemented",
+    "accept_provenance_cycle": "covered_by_reference_test",
+    "accept_conflicting_owner_outcomes": "covered_by_reference_test",
+    "downgrade_verifier_rule_set": "covered_by_reference_test",
     "treat_scitt_receipt_as_statement_truth": "planned_not_implemented"
   },
   "correctness_targets": {
@@ -288,5 +318,11 @@
     "xenia-peer#561",
     "xenia-peer#562",
     "xenia-peer#563"
-  ]
+  ],
+  "tests": {
+    "implemented_reference_test_count": 28,
+    "compile_status": "not_run",
+    "runtime_status": "not_run",
+    "exact_head_ci_required": true
+  }
 }
