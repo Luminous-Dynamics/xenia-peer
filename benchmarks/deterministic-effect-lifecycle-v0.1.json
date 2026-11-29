@@ -25,7 +25,20 @@
       "ordered_event_schedule",
       "final_state"
     ],
-    "failure_artifact_output": "panic_text_in_test_log"
+    "failure_artifact_output": "panic_text_in_test_log",
+    "schedule_diversity_test": {
+      "path": "crates/xenia-peer-core/tests/deterministic_fault_sim.rs",
+      "test_name": "seeded_campaign_reports_unique_schedule_shapes_not_only_seed_count",
+      "status": "written_not_compiled_or_run",
+      "asserts_unique_shapes": 5,
+      "asserts_population_counts": [
+        64,
+        64,
+        128,
+        256,
+        512
+      ]
+    }
   },
   "claim_boundary": {
     "qualifies": [
@@ -416,7 +429,8 @@
     "pairwise_event_order_coverage",
     "crash_cut_point_coverage",
     "multi_operation_interleavings",
-    "registered_mutants_killed"
+    "registered_mutants_killed",
+    "schedule_shape_population_counts_asserted_by_test"
   ],
   "measurement_policy": {
     "status_until_executed": "preregistered_unmeasured",
