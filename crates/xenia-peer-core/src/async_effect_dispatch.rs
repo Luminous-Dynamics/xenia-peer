@@ -39,8 +39,7 @@ use crate::operation_evidence::{
     OperationState as EvidenceState,
 };
 use crate::operation_evidence_wal::{
-    DurableOperationEvidenceJournal, VerifiedAdmittedOperation,
-    VerifiedOperationJournalProjection,
+    DurableOperationEvidenceJournal, VerifiedAdmittedOperation, VerifiedOperationJournalProjection,
 };
 
 /// Maximum number of prepared/in-flight/unknown dispatches retained at once.
@@ -651,7 +650,9 @@ impl TransportDispatchGate {
                             requested: request.authority_epoch,
                         });
                     }
-                    recovery.unattempted.push(RecoveredUnattemptedDispatch { request });
+                    recovery
+                        .unattempted
+                        .push(RecoveredUnattemptedDispatch { request });
                 }
                 EvidenceState::Attempted | EvidenceState::Unknown => {
                     let evidence_digest = projection
@@ -888,7 +889,7 @@ impl TransportDispatchGate {
                 matches!(record.state, OperationState::InFlight).then_some(*operation_id)
             })
             .collect();
-        in_flight_operations.sort_unstable();
+        in_flight_operations.sort_unstable_by_key(|operation_id| operation_id.0);
         inner.authority_epoch = revoked_epoch;
         inner.phase = GatePhase::Revoked;
         Ok(DispatchRevocationReceipt {
@@ -1167,7 +1168,7 @@ mod tests {
 
     #[test]
     fn dispatch_preserves_the_exact_wal_operation_id() {
-        use crate::operation_evidence::{OperationId, OperationDirection};
+        use crate::operation_evidence::{OperationDirection, OperationId};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
 
         let path = temp_wal_path();
@@ -1270,13 +1271,12 @@ mod tests {
         assert_eq!(projection.snapshots()[1].operation_id, unknown_id);
         assert_eq!(projection.snapshots()[1].state, OperationState::Unknown);
 
-        let gate =
-            TransportDispatchGate::restore_from_verified_projection(
-                session_fingerprint,
-                7,
-                projection,
-            )
-            .unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            projection,
+        )
+        .unwrap();
         let state = gate.snapshot().unwrap();
         assert_eq!(state.last_admitted_sequence, Some(2));
         assert_eq!(state.recovered_unattempted_operations, 1);
@@ -1284,7 +1284,8 @@ mod tests {
 
         let token = journal.verified_admission(admitted_id).unwrap();
         assert_eq!(
-            gate.prepare_after_verified_admission(&mut journal, token).err(),
+            gate.prepare_after_verified_admission(&mut journal, token)
+                .err(),
             Some(DispatchGateError::UnknownOutcomeOutstanding),
             "UNKNOWN from the same verified WAL must dominate unattempted recovery"
         );
@@ -1381,7 +1382,8 @@ mod tests {
             .prepare_after_verified_admission(&mut journal, first)
             .unwrap();
         assert_eq!(
-            gate.prepare_after_verified_admission(&mut journal, second).err(),
+            gate.prepare_after_verified_admission(&mut journal, second)
+                .err(),
             Some(DispatchGateError::DuplicateOperation)
         );
         drop(permit);
@@ -2073,9 +2075,7 @@ mod tests {
                         request: duplicate,
                         evidence_digest: [40; 32],
                     }],
-                    unattempted: vec![RecoveredUnattemptedDispatch {
-                        request: duplicate,
-                    }],
+                    unattempted: vec![RecoveredUnattemptedDispatch { request: duplicate }],
                 },
             )
             .err(),
