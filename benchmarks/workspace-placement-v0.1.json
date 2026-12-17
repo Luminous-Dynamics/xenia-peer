@@ -21,7 +21,7 @@
     "reservation_capacity_oversubscriptions": 0,
     "blind_retries_after_unknown": 0,
     "duplicate_dispatches_for_same_request_id": 0,
-    "plan_outputs_missing_policy_version_or_observation_commitment": 0
+    "plan_outputs_missing_intent_commitment_policy_version_or_identity_bound_observation_evidence": 0
   },
   "provisional_performance_targets": {
     "status": "targets_not_results",
@@ -295,6 +295,18 @@
       "class": "scale",
       "name": "Pareto request above the v0.1 eligible-candidate bound",
       "expected": "explicit planner error; never truncate or silently run unbounded pairwise analysis"
+    },
+    {
+      "id": "WSP-036",
+      "class": "evidence",
+      "name": "canonical intent commitment absent",
+      "expected": "planner rejects intent"
+    },
+    {
+      "id": "WSP-037",
+      "class": "evidence",
+      "name": "policy version absent",
+      "expected": "planner rejects plan"
     }
   ],
   "comparators": [
