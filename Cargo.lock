@@ -9891,6 +9891,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenia-workspace-model"
+version = "0.0.0-m0"
+
+[[package]]
 name = "xenia-zk-auth"
 version = "0.0.0-m0"
 dependencies = [
