@@ -86,7 +86,7 @@ The state chain is:
 
 Reservation is not provisioning. Provisioning is not readiness. Readiness is not task success. A timeout after dispatch is UNKNOWN and must be reconciled by stable request identity; it must not be retried as a new provider effect.
 
-The in-memory ReservationLedger is an executable transition reference only. It is not durable, distributed, or a production capacity authority.
+The in-memory ReservationLedger is an executable transition reference only. Capacity is keyed by (provider_id, resource_id), and every provider outcome/release commitment is retained as an opaque string. It is not durable, distributed, cryptographically verified, or a production capacity authority.
 
 ### 5. Make every decision replayable
 
@@ -137,8 +137,8 @@ Do not build capacity claims from libvirt's legacy virNodeGetInfo CPU-frequency/
 - Rejection reasons are deterministic and machine-readable.
 - Soft preferences do not change hard eligibility.
 - Reservation IDs are idempotent: same ID/same resource/same units replays the existing state; same ID with changed meaning is rejected.
-- A lease can expire only before provider dispatch.
-- Dispatching/UNKNOWN reservations retain capacity until reconciliation.
+- A lease can expire only before provider dispatch. The dispatch barrier rechecks the lease against the current time and changes an expired hold to terminal Expired before returning an error.
+- Dispatching/UNKNOWN reservations retain capacity until reconciliation. Terminal provider outcomes require a non-empty outcome commitment; exact receipt replay is idempotent, conflicting receipt replay is rejected. Releasing committed capacity requires a separate release-observation commitment.
 - UNKNOWN cannot cross the dispatch barrier again.
 - Committed provider work keeps capacity consumed in this reference model.
 
