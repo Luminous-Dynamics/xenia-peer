@@ -29,7 +29,9 @@
     "nondeterministic_canonical_intent_bytes": 0,
     "nondeterministic_canonical_observation_bytes": 0,
     "nondeterministic_canonical_plan_input_bytes": 0,
-    "canonical_plan_inputs_missing_policy_or_planner_time": 0
+    "canonical_plan_inputs_missing_policy_or_planner_time": 0,
+    "canonical_preimage_requires_self_referential_commitment": 0,
+    "runtime_plan_accepts_missing_intent_commitment": 0
   },
   "provisional_performance_targets": {
     "status": "targets_not_results",
@@ -363,6 +365,12 @@
       "class": "canonicalization",
       "name": "duplicate provider/resource identities in canonical plan input",
       "expected": "explicit PlannerError; no ambiguous canonical sequence"
+    },
+    {
+      "id": "WSP-046",
+      "class": "canonicalization",
+      "name": "canonical intent preimage before intent commitment attachment",
+      "expected": "preimage encoder accepts absent self commitment; runtime planner continues to reject missing commitment"
     }
   ],
   "comparators": [
