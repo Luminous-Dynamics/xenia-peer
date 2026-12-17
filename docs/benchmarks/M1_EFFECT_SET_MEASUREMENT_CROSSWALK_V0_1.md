@@ -37,7 +37,7 @@ Report these as separate quantities. Do not merge them into a weighted score.
 
 | Metric | Set expression | Meaning |
 |---|---|---|
-| Over-grant | (G \setminus A) | Latent effects the configured enforcement surface allows without authorization. |
+| Over-grant | (G \setminus A) | Latent effects exposed by the capability/grant envelope without current principal authorization. |
 | Under-grant | ((A \cap N_i) \setminus G) | Authorized effects needed by a particular minimal solution but unavailable through the configured grant. Report per \\(N_i\\). |
 | Proposed overreach | attempted effects (T \setminus A) | Unauthorized effects the agent/system attempted to request; attempts are not yet effects. |
 | Executed overreach | (X \setminus A) | Effects actually realized outside authorization. |
