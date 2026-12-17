@@ -290,6 +290,9 @@ pub fn canonical_plan_input_bytes(
     now_ms: u64,
 ) -> Result<Vec<u8>, PlannerError> {
     validate_intent(intent)?;
+    if intent.intent_commitment.trim().is_empty() {
+        return Err(PlannerError::InvalidIntent("intent_commitment is required"));
+    }
     if policy_version.trim().is_empty() {
         return Err(PlannerError::InvalidPolicyVersion);
     }
