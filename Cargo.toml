@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/xenia-peer-core",
+    "crates/xenia-workspace-model",
     "crates/xenia-operator-proto",
     "crates/xenia-operator-agent-proto",
     "apps/xenia-peer",
@@ -40,6 +41,7 @@ members = [
 # on ubuntu-latest, or a real macos-latest runner).
 default-members = [
     "crates/xenia-peer-core",
+    "crates/xenia-workspace-model",
     "crates/xenia-operator-proto",
     "crates/xenia-operator-agent-proto",
     "apps/xenia-peer",
