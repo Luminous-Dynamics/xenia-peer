@@ -102,7 +102,7 @@ fn run() -> Result<(), String> {
             let decisions_per_second = if p50 == 0 {
                 0.0
             } else {
-                1_000_000_000_000_000.0 / p50 as f64
+                1_000_000_000.0 / p50 as f64
             };
 
             println!(
@@ -181,7 +181,7 @@ fn intent(objective: Objective) -> WorkspaceIntent {
         intent_id: "placement-bench-intent".into(),
         intent_commitment: "fixture:canonical-intent:placement-bench-v0.1".into(),
         tenant_id: "tenant-a".into(),
-        allowed_regions: vec!["eu-west".into()],
+        allowed_regions: vec!["eu-west".into(), "eu-central".into()],
         required_security_domain: Some("confidential".into()),
         required_capabilities: vec!["gpu.vulkan".into()],
         minimum_resources: ResourceVector {
