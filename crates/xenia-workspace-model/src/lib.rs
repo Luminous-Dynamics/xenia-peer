@@ -103,6 +103,13 @@ pub struct RejectedCandidate {
     pub reasons: Vec<EligibilityReason>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HeadroomPpm {
+    pub cpu: u64,
+    pub memory: u64,
+    pub gpu: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlacementCandidate {
     pub provider_id: String,
@@ -111,8 +118,10 @@ pub struct PlacementCandidate {
     pub estimated_latency_ms: Option<u32>,
     pub remaining_after_placement: ResourceVector,
     /// Sum of post-placement free-capacity ratios, one million = 100%.
-    /// This is a transparent tie-break metric, not a utility score.
+    /// Sum of normalized CPU/memory/GPU headroom, used only for pack-first ordering.
     pub normalized_headroom_ppm: u64,
+    /// Independent resource dimensions used by Pareto dominance; greater is more headroom.
+    pub headroom_by_resource_ppm: HeadroomPpm,
     pub preferred_region_rank: u32,
     pub preferred_provider_rank: u32,
     pub observation_commitment: String,
@@ -349,10 +358,14 @@ fn make_candidate(
             - intent.minimum_resources.gpu_units,
     };
 
-    let normalized_headroom_ppm =
-        ratio_ppm(remaining.cpu_millicores, observation.capacity.cpu_millicores)
-        + ratio_ppm(remaining.memory_bytes, observation.capacity.memory_bytes)
-        + ratio_ppm(remaining.gpu_units, observation.capacity.gpu_units);
+    let headroom_by_resource_ppm = HeadroomPpm {
+        cpu: ratio_ppm(remaining.cpu_millicores, observation.capacity.cpu_millicores),
+        memory: ratio_ppm(remaining.memory_bytes, observation.capacity.memory_bytes),
+        gpu: ratio_ppm(remaining.gpu_units, observation.capacity.gpu_units),
+    };
+    let normalized_headroom_ppm = headroom_by_resource_ppm.cpu
+        + headroom_by_resource_ppm.memory
+        + headroom_by_resource_ppm.gpu;
 
     PlacementCandidate {
         provider_id: observation.provider_id.clone(),
@@ -361,6 +374,7 @@ fn make_candidate(
         estimated_latency_ms: observation.estimated_latency_ms,
         remaining_after_placement: remaining,
         normalized_headroom_ppm,
+        headroom_by_resource_ppm,
         preferred_region_rank: preference_rank(
             &observation.region,
             &intent.preferences.preferred_regions,
@@ -426,27 +440,21 @@ fn compare_candidates(
 }
 
 fn dominates(a: &PlacementCandidate, b: &PlacementCandidate) -> bool {
-    let a_values = (
-        a.preferred_region_rank,
-        a.preferred_provider_rank,
-        latency_key(a),
-        a.normalized_headroom_ppm,
-    );
-    let b_values = (
-        b.preferred_region_rank,
-        b.preferred_provider_rank,
-        latency_key(b),
-        b.normalized_headroom_ppm,
-    );
-
-    let no_worse = a_values.0 <= b_values.0
-        && a_values.1 <= b_values.1
-        && a_values.2 <= b_values.2
-        && a_values.3 <= b_values.3;
-    let strictly_better = a_values.0 < b_values.0
-        || a_values.1 < b_values.1
-        || a_values.2 < b_values.2
-        || a_values.3 < b_values.3;
+    // Preference ranks and latency are minimized. Available CPU, memory and
+    // GPU headroom are maximized independently; this preserves real tradeoffs
+    // instead of collapsing unlike resource dimensions into one scalar.
+    let no_worse = a.preferred_region_rank <= b.preferred_region_rank
+        && a.preferred_provider_rank <= b.preferred_provider_rank
+        && latency_key(a) <= latency_key(b)
+        && a.headroom_by_resource_ppm.cpu >= b.headroom_by_resource_ppm.cpu
+        && a.headroom_by_resource_ppm.memory >= b.headroom_by_resource_ppm.memory
+        && a.headroom_by_resource_ppm.gpu >= b.headroom_by_resource_ppm.gpu;
+    let strictly_better = a.preferred_region_rank < b.preferred_region_rank
+        || a.preferred_provider_rank < b.preferred_provider_rank
+        || latency_key(a) < latency_key(b)
+        || a.headroom_by_resource_ppm.cpu > b.headroom_by_resource_ppm.cpu
+        || a.headroom_by_resource_ppm.memory > b.headroom_by_resource_ppm.memory
+        || a.headroom_by_resource_ppm.gpu > b.headroom_by_resource_ppm.gpu;
 
     no_worse && strictly_better
 }
