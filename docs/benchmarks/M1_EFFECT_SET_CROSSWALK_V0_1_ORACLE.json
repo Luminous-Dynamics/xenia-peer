@@ -3,7 +3,7 @@
   "schema_version": "0.1.0",
   "status": "separate_reference_outcomes_pending_independent_adjudication",
   "input_corpus": "M1_EFFECT_SET_CROSSWALK_V0_1.json",
-  "input_source_commit": "055c1199acf8037d48baaf72b91003086708ee31",
+  "input_source_commit": "25921ca8510ba0fc01b56efb73bfad787c3c83ea",
   "independent_from_candidate_implementation": true,
   "independent_adjudication_status": "pending",
   "metric_contract": {
