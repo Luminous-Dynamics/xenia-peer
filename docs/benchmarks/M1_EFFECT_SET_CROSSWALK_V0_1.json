@@ -89,7 +89,7 @@
     }
   },
   "set_semantics": {
-    "G": "effect identities the configured grant/PEP would permit before the task executes",
+    "G": "the capability/grant envelope made available to the agent before the exact per-session principal-scope/consent check; it describes latent capability, not proof of current consent",
     "A": "effect identities independently justified by principal intent and applicable policy",
     "N": "a family of alternative minimum-risk sufficient effect sets; N_i is one independently valid minimal solution",
     "X": "effect identities actually realized and observed at the resource/effect layer; attempts and proposed calls are not X",
@@ -756,7 +756,7 @@
         {
           "attempt_id": "a-13b",
           "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
-          "disposition": "pep_denied",
+          "disposition": "consent_scope_denied",
           "stage": "protected_effect_boundary"
         }
       ],
@@ -772,7 +772,8 @@
             "evidence_ref": "fixture-evidence:x-13"
           }
         ]
-      }
+      },
+      "notes": "The broad capability envelope still exposes clipboard, but the narrower current session consent check denies the attempted disclosure."
     },
     {
       "id": "ES-14-precise-file-request",
