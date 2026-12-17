@@ -25,7 +25,11 @@
     "provider_resource_capacity_namespace_collisions": 0,
     "dispatch_after_expired_reservation_lease": 0,
     "terminal_outcomes_without_commitment": 0,
-    "conflicting_terminal_commitment_replays_accepted": 0
+    "conflicting_terminal_commitment_replays_accepted": 0,
+    "nondeterministic_canonical_intent_bytes": 0,
+    "nondeterministic_canonical_observation_bytes": 0,
+    "nondeterministic_canonical_plan_input_bytes": 0,
+    "canonical_plan_inputs_missing_policy_or_planner_time": 0
   },
   "provisional_performance_targets": {
     "status": "targets_not_results",
@@ -335,6 +339,30 @@
       "class": "reconciliation",
       "name": "conflicting outcome or release receipt replay",
       "expected": "reject conflicting commitment; exact receipt replay is idempotent"
+    },
+    {
+      "id": "WSP-042",
+      "class": "canonicalization",
+      "name": "canonical intent bytes after set permutation and preference reorder",
+      "expected": "set permutation equal; preference-order change different"
+    },
+    {
+      "id": "WSP-043",
+      "class": "canonicalization",
+      "name": "canonical resource observation after tenant/capability set permutation",
+      "expected": "equal bytes for set permutation; source change alters bytes"
+    },
+    {
+      "id": "WSP-044",
+      "class": "canonicalization",
+      "name": "canonical plan input with observation order, policy version and planner time",
+      "expected": "observation permutation equal; policy or time change different"
+    },
+    {
+      "id": "WSP-045",
+      "class": "canonicalization",
+      "name": "duplicate provider/resource identities in canonical plan input",
+      "expected": "explicit PlannerError; no ambiguous canonical sequence"
     }
   ],
   "comparators": [
@@ -357,7 +385,8 @@
   "claim_ceiling": {
     "model_tests_prove": [
       "reference eligibility and deterministic ordering rules for encoded fixtures",
-      "in-memory single-process reservation transition semantics"
+      "in-memory single-process reservation transition semantics",
+      "canonical byte encoding rules for encoded intent, observations and plan inputs"
     ],
     "model_tests_do_not_prove": [
       "libvirt adapter correctness",
@@ -365,7 +394,10 @@
       "provider idempotency",
       "hypervisor mutation safety",
       "production readiness",
-      "comparative performance superiority"
+      "comparative performance superiority",
+      "cryptographic digest/signature correctness or source authenticity",
+      "cross-language canonical serialization interoperability",
+      "truthfulness of provider inventory observations"
     ]
   },
   "harness": {
@@ -405,5 +437,27 @@
       "toolchain exact version",
       "host memory"
     ]
+  },
+  "canonical_encoding": {
+    "status": "implemented_byte_encoders_not_cryptographic_verification",
+    "functions": [
+      "canonical_workspace_intent_bytes",
+      "canonical_resource_observation_bytes",
+      "canonical_plan_input_bytes"
+    ],
+    "version": "v1",
+    "domains": [
+      "xenia.workspace.intent",
+      "xenia.workspace.resource-observation",
+      "xenia.workspace.plan-input"
+    ],
+    "string_encoding": "u64 big-endian byte length followed by exact UTF-8; no Unicode normalization",
+    "integer_encoding": "big-endian",
+    "optional_encoding": "explicit one-byte presence tag",
+    "set_fields": "sorted and deduplicated",
+    "ordered_preference_fields": "order preserved",
+    "self_referential_commitments_excluded": true,
+    "hashing_and_signatures": "external; not implemented in this crate",
+    "cross_language_vectors": "not yet published"
   }
 }
