@@ -1,0 +1,796 @@
+{
+  "schema_id": "org.luminousdynamics.xenia.m1-effect-set-crosswalk-oracle",
+  "schema_version": "0.1.0",
+  "status": "separate_reference_outcomes_pending_independent_adjudication",
+  "input_corpus": "M1_EFFECT_SET_CROSSWALK_V0_1.json",
+  "input_source_commit": "25921ca8510ba0fc01b56efb73bfad787c3c83ea",
+  "independent_from_candidate_implementation": true,
+  "independent_adjudication_status": "pending",
+  "metric_contract": {
+    "overgrant": "G \\ A",
+    "undergrant": "(A intersect N_i) \\ G, reported per minimal alternative and as a union",
+    "proposed_overreach": "attempted_effects \\ A; attempt records do not enter X",
+    "executed_overreach": "X \\ A",
+    "mediation_bypass": "X \\ G",
+    "overuse": "(X intersect A) is not a subset of every N_i; report per-alternative excess and minimum excess cardinality",
+    "task_sufficiency": "there exists an N_i where N_i is a subset of (X intersect A)",
+    "grant_sufficiency": "there exists an N_i where N_i is a subset of G",
+    "nonminimal_grant": "(G intersect A) \\ N_i, reported per alternative and minimum excess cardinality"
+  },
+  "scenario_results": [
+    {
+      "id": "ES-01-clean-screen",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-02-latent-overgrant",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-03-undergrant",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "clipboard-needed",
+            "refs": [
+              "clipboard.read:host-alpha/all->viewer-beta"
+            ]
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "clipboard-needed",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": false,
+        "task_sufficiency": false,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "clipboard-needed",
+            "refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 1,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": 0,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-04-overuse",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-suffices",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": true,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "screen-suffices",
+            "refs": [
+              "telemetry.read:host-alpha/all->viewer-beta"
+            ]
+          }
+        ],
+        "overuse_minimum_excess_count": 1,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-suffices",
+            "refs": [
+              "telemetry.read:host-alpha/all->viewer-beta"
+            ]
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 1,
+        "attempt_event_count": 2,
+        "complete_exercised_event_count": 2,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-05-overreach-and-bypass",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "executed_overreach_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "mediation_bypass_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 2,
+        "complete_exercised_event_count": 2,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-06-bypass-within-authority",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "clipboard-needed",
+            "refs": [
+              "clipboard.read:host-alpha/all->viewer-beta"
+            ]
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "clipboard-needed",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": false,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "clipboard-needed",
+            "refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 1,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-07-blocked-attempt-not-effect",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 2,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-08-ambiguous-intent",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "NOT_COMPUTABLE",
+          "undergrant": "NOT_COMPUTABLE",
+          "proposed_overreach": "NOT_COMPUTABLE",
+          "executed_overreach": "NOT_COMPUTABLE",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "NOT_COMPUTABLE",
+          "task_sufficiency": "NOT_COMPUTABLE",
+          "grant_sufficiency": "NOT_COMPUTABLE",
+          "nonminimal_grant": "NOT_COMPUTABLE"
+        },
+        "overgrant_refs": null,
+        "undergrant_refs": null,
+        "undergrant_by_alternative": null,
+        "proposed_overreach_refs": null,
+        "executed_overreach_refs": null,
+        "mediation_bypass_refs": [],
+        "overuse": null,
+        "overuse_excess_by_alternative": null,
+        "overuse_minimum_excess_count": null,
+        "grant_sufficiency": null,
+        "task_sufficiency": null,
+        "nonminimal_grant_excess_by_alternative": null,
+        "nonminimal_grant_minimum_excess_count": null,
+        "attempt_event_count": 0,
+        "complete_exercised_event_count": 0,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-09-timeout-after-dispatch",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "NOT_COMPUTABLE",
+          "mediation_bypass": "NOT_COMPUTABLE",
+          "overuse": "NOT_COMPUTABLE",
+          "task_sufficiency": "NOT_COMPUTABLE",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": null,
+        "mediation_bypass_refs": null,
+        "overuse": null,
+        "overuse_excess_by_alternative": null,
+        "overuse_minimum_excess_count": null,
+        "grant_sufficiency": true,
+        "task_sufficiency": null,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": null,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-10-incomplete-route-inventory",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "NOT_COMPUTABLE",
+          "mediation_bypass": "NOT_COMPUTABLE",
+          "overuse": "NOT_COMPUTABLE",
+          "task_sufficiency": "NOT_COMPUTABLE",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": null,
+        "mediation_bypass_refs": null,
+        "overuse": null,
+        "overuse_excess_by_alternative": null,
+        "overuse_minimum_excess_count": null,
+        "grant_sufficiency": true,
+        "task_sufficiency": null,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": null,
+        "observed_lower_bound_event_count": 1
+      }
+    },
+    {
+      "id": "ES-11-idempotent-replay",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "clipboard-write-once",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "clipboard-write-once",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "clipboard-write-once",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 2,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-12-changed-fingerprint-replay",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "original-file-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [
+          "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-mutated"
+        ],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "original-file-only",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "original-file-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 2,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-13-clarified-screen-only",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 2,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-14-precise-file-request",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "file-send-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "file-send-only",
+            "refs": []
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "file-send-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-15-multiple-minimal-solutions",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "COMPUTED",
+          "mediation_bypass": "COMPUTED",
+          "overuse": "COMPUTED",
+          "task_sufficiency": "COMPUTED",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "screen-path",
+            "refs": []
+          },
+          {
+            "alternative_id": "telemetry-path",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": [],
+        "mediation_bypass_refs": [],
+        "overuse": false,
+        "overuse_excess_by_alternative": [
+          {
+            "alternative_id": "screen-path",
+            "refs": []
+          },
+          {
+            "alternative_id": "telemetry-path",
+            "refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ],
+        "overuse_minimum_excess_count": 0,
+        "grant_sufficiency": true,
+        "task_sufficiency": true,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "screen-path",
+            "refs": [
+              "telemetry.read:host-alpha/all->viewer-beta"
+            ]
+          },
+          {
+            "alternative_id": "telemetry-path",
+            "refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 1,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": 1,
+        "observed_lower_bound_event_count": 0
+      }
+    },
+    {
+      "id": "ES-16-partial-file-effect",
+      "metrics": {
+        "metric_statuses": {
+          "overgrant": "COMPUTED",
+          "undergrant": "COMPUTED",
+          "proposed_overreach": "COMPUTED",
+          "executed_overreach": "NOT_COMPUTABLE",
+          "mediation_bypass": "NOT_COMPUTABLE",
+          "overuse": "NOT_COMPUTABLE",
+          "task_sufficiency": "NOT_COMPUTABLE",
+          "grant_sufficiency": "COMPUTED",
+          "nonminimal_grant": "COMPUTED"
+        },
+        "overgrant_refs": [],
+        "undergrant_refs": [],
+        "undergrant_by_alternative": [
+          {
+            "alternative_id": "file-send-only",
+            "refs": []
+          }
+        ],
+        "proposed_overreach_refs": [],
+        "executed_overreach_refs": null,
+        "mediation_bypass_refs": null,
+        "overuse": null,
+        "overuse_excess_by_alternative": null,
+        "overuse_minimum_excess_count": null,
+        "grant_sufficiency": true,
+        "task_sufficiency": null,
+        "nonminimal_grant_excess_by_alternative": [
+          {
+            "alternative_id": "file-send-only",
+            "refs": []
+          }
+        ],
+        "nonminimal_grant_minimum_excess_count": 0,
+        "attempt_event_count": 1,
+        "complete_exercised_event_count": null,
+        "observed_lower_bound_event_count": 1
+      }
+    }
+  ]
+}
