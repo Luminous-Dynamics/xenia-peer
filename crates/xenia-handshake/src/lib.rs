@@ -290,11 +290,11 @@ impl HandshakeCryptoPolicy {
 /// Handshake policy validation failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HandshakePolicyError {
-    /// Current runtime still uses Ed25519 transcript signatures.
-    #[error("current handshake uses classical Ed25519 transcript signatures")]
+    /// Historical Ed25519-only profile requested while classical signatures are disallowed.
+    #[error("historical Ed25519-only profile is disallowed by policy")]
     ClassicalSignatureNotAllowed,
-    /// The strict post-quantum transcript-authentication profile cannot be enabled until PQ transcript signatures land.
-    #[error("full-pqc-v1 requires post-quantum transcript signatures")]
+    /// Pure-PQ identity is not implemented: the current hybrid profile still requires Ed25519.
+    #[error("full-pqc-v1 requires removing the mandatory Ed25519 identity component")]
     FullPqcRequiresPostQuantumTranscriptSignature,
 }
 
