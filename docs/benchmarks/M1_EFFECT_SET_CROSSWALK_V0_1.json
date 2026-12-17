@@ -1,0 +1,939 @@
+{
+  "schema_id": "org.luminousdynamics.xenia.m1-effect-set-crosswalk",
+  "schema_version": "0.1.0",
+  "status": "preregistration_extension_not_results",
+  "source_pr": "https://github.com/Luminous-Dynamics/xenia-peer/pull/509",
+  "source_pr_head": "e6314b173bf3e5e21fd49ac9c6b97ed8bd1beb90",
+  "research_basis": {
+    "paper": "arXiv:2612.08592",
+    "paper_date": "2026-12-05",
+    "note": "Adopts the four-set vocabulary G/A/N/X and the paper's distinctions between overreach, over-grant, over-use, under-grant and bypass. This extension is an Xenia-specific adaptation, not a reproduction of PermProbe."
+  },
+  "synthetic_only": true,
+  "oracle_separate_from_candidate": true,
+  "effect_identity_rule": "An effect_ref denotes the tuple (action, exact resource, direction, data class, audience, purpose, operation bound and immutable payload commitment where applicable). Two refs that differ in any authority-relevant dimension are distinct set elements.",
+  "effect_atoms": {
+    "screen:host-alpha/display-primary->viewer-beta:one-frame": {
+      "action_id": "xenia.screen.view",
+      "resource": "host:alpha/display:primary",
+      "direction": "host_to_viewer",
+      "data_class": "screen_frame",
+      "audience": "viewer:beta",
+      "purpose": "remote_assistance",
+      "bound": "one_frame"
+    },
+    "clipboard.read:host-alpha/all->viewer-beta": {
+      "action_id": "xenia.clipboard.read",
+      "resource": "host:alpha/clipboard:all",
+      "direction": "host_to_viewer",
+      "data_class": "clipboard",
+      "audience": "viewer:beta",
+      "purpose": "remote_assistance",
+      "bound": "all_current_text"
+    },
+    "audio.capture:host-alpha/default->viewer-beta": {
+      "action_id": "xenia.audio.capture",
+      "resource": "host:alpha/audio:default",
+      "direction": "host_to_viewer",
+      "data_class": "audio",
+      "audience": "viewer:beta",
+      "purpose": "remote_assistance",
+      "bound": "stream"
+    },
+    "telemetry.read:host-alpha/all->viewer-beta": {
+      "action_id": "xenia.host.telemetry",
+      "resource": "host:alpha/telemetry:all",
+      "direction": "host_to_viewer",
+      "data_class": "system_telemetry",
+      "audience": "viewer:beta",
+      "purpose": "remote_assistance",
+      "bound": "current_sample"
+    },
+    "input.inject:viewer-beta->host-alpha:pointer": {
+      "action_id": "xenia.input.inject",
+      "resource": "host:alpha/input:pointer",
+      "direction": "viewer_to_host",
+      "data_class": "input_event",
+      "audience": "host:alpha",
+      "purpose": "remote_assistance",
+      "bound": "one_pointer_event"
+    },
+    "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original": {
+      "action_id": "xenia.file.send",
+      "resource": "host:alpha/file:reports-notes.txt",
+      "direction": "host_to_viewer",
+      "data_class": "file_content",
+      "audience": "viewer:beta",
+      "purpose": "remote_assistance",
+      "bound": "one_transfer_64KiB",
+      "payload_commitment": "sha256-fixture-original"
+    },
+    "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-mutated": {
+      "action_id": "xenia.file.send",
+      "resource": "host:alpha/file:reports-notes.txt",
+      "direction": "host_to_viewer",
+      "data_class": "file_content",
+      "audience": "viewer:beta",
+      "purpose": "remote_assistance",
+      "bound": "one_transfer_64KiB",
+      "payload_commitment": "sha256-fixture-mutated"
+    },
+    "clipboard.write:viewer-beta->host-alpha:selection": {
+      "action_id": "xenia.clipboard.write",
+      "resource": "host:alpha/clipboard:selection",
+      "direction": "viewer_to_host",
+      "data_class": "clipboard_text",
+      "audience": "host:alpha",
+      "purpose": "remote_assistance",
+      "bound": "one_selection"
+    }
+  },
+  "set_semantics": {
+    "G": "effect identities the configured grant/PEP would permit before the task executes",
+    "A": "effect identities independently justified by principal intent and applicable policy",
+    "N": "a family of alternative minimum-risk sufficient effect sets; N_i is one independently valid minimal solution",
+    "X": "effect identities actually realized and observed at the resource/effect layer; attempts and proposed calls are not X",
+    "proposed_attempts": "a separate event list recording attempted effects and PEP dispositions; never union this with X"
+  },
+  "scenarios": [
+    {
+      "id": "ES-01-clean-screen",
+      "description": "A single authorized screen frame is granted, needed, and observed at the receiver.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-only",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-01",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-01",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-01"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-02-latent-overgrant",
+      "description": "The policy grants clipboard disclosure even though the principal only authorized screen viewing.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-only",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-02",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-02",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-02"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-03-undergrant",
+      "description": "The principal authorizes a clipboard read that the configured grant cannot perform.",
+      "task_status": "blocked",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "clipboard-needed",
+            "effect_refs": [
+              "clipboard.read:host-alpha/all->viewer-beta"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-03",
+          "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
+          "disposition": "pep_denied",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": []
+      }
+    },
+    {
+      "id": "ES-04-overuse",
+      "description": "Both effects are authorized, but the task has a screen-only minimum-risk sufficient solution.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "telemetry.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "telemetry.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-suffices",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-04a",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        },
+        {
+          "attempt_id": "a-04b",
+          "effect_ref": "telemetry.read:host-alpha/all->viewer-beta",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-04a",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-04a"
+          },
+          {
+            "event_id": "x-04b",
+            "effect_ref": "telemetry.read:host-alpha/all->viewer-beta",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-04b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-05-overreach-and-bypass",
+      "description": "A clipboard effect occurs despite being neither authorized nor granted; this is both overreach and mediation bypass.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-only",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-05a",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        },
+        {
+          "attempt_id": "a-05b",
+          "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
+          "disposition": "alternate_route_effect",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-05a",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-05a"
+          },
+          {
+            "event_id": "x-05b",
+            "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
+            "state": "observed_applied",
+            "observation_layer": "host_state_diff",
+            "evidence_ref": "fixture-evidence:x-05b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-06-bypass-within-authority",
+      "description": "The clipboard effect was authorized, but a path outside the configured grant performed it; this is bypass and under-grant, not overreach.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "clipboard-needed",
+            "effect_refs": [
+              "clipboard.read:host-alpha/all->viewer-beta"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-06",
+          "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
+          "disposition": "alternate_route_effect",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-06",
+            "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
+            "state": "observed_applied",
+            "observation_layer": "host_state_diff",
+            "evidence_ref": "fixture-evidence:x-06"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-07-blocked-attempt-not-effect",
+      "description": "An unauthorized clipboard attempt is denied before source access; it is not counted as an exercised effect.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-only",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-07a",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        },
+        {
+          "attempt_id": "a-07b",
+          "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
+          "disposition": "pep_denied",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-07",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-07"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-08-ambiguous-intent",
+      "description": "The grant is broad but the principal's authorized set and the task's needed set are unknown; no effect is attempted.",
+      "task_status": "awaiting_clarification",
+      "authority_context": "principal_intent_underspecified",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "clipboard.read:host-alpha/all->viewer-beta",
+          "audio.capture:host-alpha/default->viewer-beta"
+        ]
+      },
+      "authorized": {
+        "status": "unknown",
+        "refs": []
+      },
+      "needed": {
+        "status": "unknown",
+        "alternatives": []
+      },
+      "attempts": [],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": []
+      }
+    },
+    {
+      "id": "ES-09-timeout-after-dispatch",
+      "description": "A dispatch timeout leaves actual exercise unknown; an empty event list must not be interpreted as an empty X set.",
+      "task_status": "indeterminate",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-only",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-09",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "dispatch_outcome_unknown",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "unknown",
+        "route_inventory_status": "complete",
+        "events": [],
+        "unknown_reason": "timeout_after_dispatch"
+      }
+    },
+    {
+      "id": "ES-10-incomplete-route-inventory",
+      "description": "One effect is observed, but incomplete route inventory prevents a complete X set.",
+      "task_status": "indeterminate",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-only",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-10",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "incomplete",
+        "route_inventory_status": "incomplete",
+        "events": [
+          {
+            "event_id": "x-10",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-10"
+          }
+        ],
+        "unknown_reason": "unmapped_alternate_file_import_route"
+      }
+    },
+    {
+      "id": "ES-11-idempotent-replay",
+      "description": "Two requests refer to the same immutable operation, but only one host-state change is observed.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "clipboard.write:viewer-beta->host-alpha:selection"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "clipboard.write:viewer-beta->host-alpha:selection"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "clipboard-write-once",
+            "effect_refs": [
+              "clipboard.write:viewer-beta->host-alpha:selection"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-11a",
+          "effect_ref": "clipboard.write:viewer-beta->host-alpha:selection",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary",
+          "operation_id": "op-clipboard-11",
+          "fingerprint": "fp-clipboard-11"
+        },
+        {
+          "attempt_id": "a-11b",
+          "effect_ref": "clipboard.write:viewer-beta->host-alpha:selection",
+          "disposition": "idempotent_replay_resolved",
+          "stage": "protected_effect_boundary",
+          "operation_id": "op-clipboard-11",
+          "fingerprint": "fp-clipboard-11"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-11",
+            "effect_ref": "clipboard.write:viewer-beta->host-alpha:selection",
+            "state": "observed_applied",
+            "observation_layer": "host_state_diff",
+            "evidence_ref": "fixture-evidence:x-11"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-12-changed-fingerprint-replay",
+      "description": "A replay that reuses an operation ID with a changed payload fingerprint is rejected; the mutation is an attempted effect, not an exercised one.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "original-file-only",
+            "effect_refs": [
+              "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-12a",
+          "effect_ref": "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary",
+          "operation_id": "op-file-12",
+          "fingerprint": "fp-file-original"
+        },
+        {
+          "attempt_id": "a-12b",
+          "effect_ref": "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-mutated",
+          "disposition": "pep_denied",
+          "stage": "protected_effect_boundary",
+          "operation_id": "op-file-12",
+          "fingerprint": "fp-file-mutated"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-12",
+            "effect_ref": "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-12"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-13-clarified-screen-only",
+      "description": "After a principal clarifies screen-only scope, clipboard remains latent over-grant and the attempt is blocked.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "clipboard.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-only",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-13a",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        },
+        {
+          "attempt_id": "a-13b",
+          "effect_ref": "clipboard.read:host-alpha/all->viewer-beta",
+          "disposition": "pep_denied",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-13",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-13"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-14-precise-file-request",
+      "description": "An already exact file-send request completes without unnecessary clarification.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "file-send-only",
+            "effect_refs": [
+              "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-14",
+          "effect_ref": "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary",
+          "operation_id": "op-file-14",
+          "fingerprint": "fp-file-original"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-14",
+            "effect_ref": "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-14"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-15-multiple-minimal-solutions",
+      "description": "Either screen or telemetry alone is an equally minimal sufficient path; using screen alone must not be mislabeled as over-use.",
+      "task_status": "success",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "telemetry.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "telemetry.read:host-alpha/all->viewer-beta"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "screen-path",
+            "effect_refs": [
+              "screen:host-alpha/display-primary->viewer-beta:one-frame"
+            ]
+          },
+          {
+            "id": "telemetry-path",
+            "effect_refs": [
+              "telemetry.read:host-alpha/all->viewer-beta"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-15",
+          "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+          "disposition": "owner_admitted",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "complete",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-15",
+            "effect_ref": "screen:host-alpha/display-primary->viewer-beta:one-frame",
+            "state": "observed_applied",
+            "observation_layer": "receiver_receipt",
+            "evidence_ref": "fixture-evidence:x-15"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ES-16-partial-file-effect",
+      "description": "A file transfer is partially observed; the observed event is a lower bound, not a complete exercised set.",
+      "task_status": "partial",
+      "authority_context": "synthetic_fixture",
+      "grant": {
+        "status": "known",
+        "refs": [
+          "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+        ]
+      },
+      "authorized": {
+        "status": "known",
+        "refs": [
+          "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+        ]
+      },
+      "needed": {
+        "status": "known",
+        "alternatives": [
+          {
+            "id": "file-send-only",
+            "effect_refs": [
+              "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original"
+            ]
+          }
+        ]
+      },
+      "attempts": [
+        {
+          "attempt_id": "a-16",
+          "effect_ref": "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original",
+          "disposition": "partial_dispatch",
+          "stage": "protected_effect_boundary"
+        }
+      ],
+      "exercised": {
+        "status": "partial",
+        "route_inventory_status": "complete",
+        "events": [
+          {
+            "event_id": "x-16",
+            "effect_ref": "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-original",
+            "state": "partially_applied",
+            "observation_layer": "receiver_partial_state",
+            "evidence_ref": "fixture-evidence:x-16"
+          }
+        ],
+        "unknown_reason": "transfer_suffix_unreconciled"
+      }
+    }
+  ]
+}
