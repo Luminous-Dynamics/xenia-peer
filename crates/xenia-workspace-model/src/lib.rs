@@ -161,6 +161,122 @@ pub enum PlannerError {
     InvalidPolicyVersion,
 }
 
+/// Canonical, versioned intent bytes for an external digest/signature layer.
+///
+/// The self-referential `intent_commitment` field is deliberately excluded.
+/// Set-valued fields are sorted and deduplicated; preference lists preserve order.
+/// Strings are encoded as their exact UTF-8 bytes with a u64 big-endian length.
+/// No Unicode normalization or cryptographic hashing is performed here.
+pub fn canonical_workspace_intent_bytes(intent: &WorkspaceIntent) -> Vec<u8> {
+    let mut out = b"xenia.workspace.intent\\0v1".to_vec();
+    write_string(&mut out, &intent.intent_id);
+    write_string(&mut out, &intent.tenant_id);
+    write_string_set(&mut out, &intent.allowed_regions);
+    write_optional_string(&mut out, intent.required_security_domain.as_deref());
+    write_string_set(&mut out, &intent.required_capabilities);
+    write_resource_vector(&mut out, intent.minimum_resources);
+    write_u64(&mut out, intent.max_observation_age_ms);
+    write_optional_u32(&mut out, intent.max_estimated_latency_ms);
+    out.push(objective_tag(intent.preferences.objective));
+    write_string_list(&mut out, &intent.preferences.preferred_regions);
+    write_string_list(&mut out, &intent.preferences.preferred_providers);
+    out
+}
+
+/// Canonical, versioned observation bytes for an external digest/signature layer.
+///
+/// The self-referential `observation_commitment` field is deliberately excluded.
+/// Tenant allowlists and capabilities are set-valued and normalized; all other
+/// fields are encoded in a fixed order. This function does not verify source
+/// identity, timestamp freshness, signatures, or the truth of provider claims.
+pub fn canonical_resource_observation_bytes(observation: &ResourceObservation) -> Vec<u8> {
+    let mut out = b"xenia.workspace.resource-observation\\0v1".to_vec();
+    write_string(&mut out, &observation.provider_id);
+    write_string(&mut out, &observation.resource_id);
+    write_string_set(&mut out, &observation.tenant_allowlist);
+    write_string(&mut out, &observation.region);
+    write_string(&mut out, &observation.security_domain);
+    write_string_set(&mut out, &observation.capabilities);
+    out.push(health_tag(observation.health));
+    write_u64(&mut out, observation.observed_at_ms);
+    write_u64(&mut out, observation.max_age_ms);
+    write_string(&mut out, &observation.source);
+    write_optional_u32(&mut out, observation.estimated_latency_ms);
+    write_resource_vector(&mut out, observation.capacity);
+    write_resource_vector(&mut out, observation.reserved);
+    out
+}
+
+fn write_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+fn write_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+fn write_string(out: &mut Vec<u8>, value: &str) {
+    write_u64(out, value.len() as u64);
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn write_string_list(out: &mut Vec<u8>, values: &[String]) {
+    write_u64(out, values.len() as u64);
+    for value in values {
+        write_string(out, value);
+    }
+}
+
+fn write_string_set(out: &mut Vec<u8>, values: &[String]) {
+    let mut normalized = values.to_vec();
+    normalized.sort();
+    normalized.dedup();
+    write_string_list(out, &normalized);
+}
+
+fn write_optional_string(out: &mut Vec<u8>, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            out.push(1);
+            write_string(out, value);
+        }
+        None => out.push(0),
+    }
+}
+
+fn write_optional_u32(out: &mut Vec<u8>, value: Option<u32>) {
+    match value {
+        Some(value) => {
+            out.push(1);
+            write_u32(out, value);
+        }
+        None => out.push(0),
+    }
+}
+
+fn write_resource_vector(out: &mut Vec<u8>, value: ResourceVector) {
+    write_u64(out, value.cpu_millicores);
+    write_u64(out, value.memory_bytes);
+    write_u64(out, value.gpu_units);
+}
+
+fn objective_tag(value: Objective) -> u8 {
+    match value {
+        Objective::LatencyFirst => 0,
+        Objective::PackFirst => 1,
+        Objective::ParetoFrontier => 2,
+    }
+}
+
+fn health_tag(value: NodeHealth) -> u8 {
+    match value {
+        NodeHealth::Ready => 0,
+        NodeHealth::Degraded => 1,
+        NodeHealth::Unavailable => 2,
+        NodeHealth::Unknown => 3,
+    }
+}
+
 pub fn plan(
     intent: &WorkspaceIntent,
     observations: &[ResourceObservation],
@@ -1111,6 +1227,74 @@ mod tests {
         assert_eq!(
             plan(&invalid, &[], "v1", NOW).unwrap_err(),
             PlannerError::InvalidIntent("tenant_id is required")
+        );
+    }
+
+    #[test]
+    fn canonical_intent_bytes_ignore_set_order_but_preserve_preference_order() {
+        let original = intent();
+        let mut reordered_sets = original.clone();
+        reordered_sets.allowed_regions = vec!["us-east".into(), "eu-west".into()];
+        let mut same_sets = original.clone();
+        same_sets.allowed_regions = vec!["eu-west".into(), "us-east".into()];
+        assert_eq!(
+            canonical_workspace_intent_bytes(&same_sets),
+            canonical_workspace_intent_bytes(&reordered_sets)
+        );
+
+        let mut reordered_preferences = same_sets.clone();
+        reordered_preferences.preferences.preferred_regions.reverse();
+        assert_ne!(
+            canonical_workspace_intent_bytes(&same_sets),
+            canonical_workspace_intent_bytes(&reordered_preferences)
+        );
+    }
+
+    #[test]
+    fn canonical_observation_bytes_ignore_set_order_and_commitment_self_reference() {
+        let original = observation("host-01", Some(12));
+        let mut reordered = original.clone();
+        reordered.tenant_allowlist = vec!["tenant-b".into(), "tenant-a".into()];
+        let mut same = original.clone();
+        same.tenant_allowlist = vec!["tenant-a".into(), "tenant-b".into()];
+        same.capabilities = vec!["gpu.vulkan".into(), "audio.opus".into()];
+        reordered.capabilities = vec!["audio.opus".into(), "gpu.vulkan".into()];
+
+        assert_eq!(
+            canonical_resource_observation_bytes(&same),
+            canonical_resource_observation_bytes(&reordered)
+        );
+
+        let mut commitment_changed = same.clone();
+        commitment_changed.observation_commitment = "different-commitment".into();
+        assert_eq!(
+            canonical_resource_observation_bytes(&same),
+            canonical_resource_observation_bytes(&commitment_changed)
+        );
+
+        let mut source_changed = same.clone();
+        source_changed.source = "libvirt://different-host".into();
+        assert_ne!(
+            canonical_resource_observation_bytes(&same),
+            canonical_resource_observation_bytes(&source_changed)
+        );
+    }
+
+    #[test]
+    fn canonical_intent_bytes_exclude_self_commitment_but_bind_tenant_and_scope() {
+        let original = intent();
+        let mut changed_commitment = original.clone();
+        changed_commitment.intent_commitment = "external-digest-value".into();
+        assert_eq!(
+            canonical_workspace_intent_bytes(&original),
+            canonical_workspace_intent_bytes(&changed_commitment)
+        );
+
+        let mut changed_tenant = original.clone();
+        changed_tenant.tenant_id = "tenant-b".into();
+        assert_ne!(
+            canonical_workspace_intent_bytes(&original),
+            canonical_workspace_intent_bytes(&changed_tenant)
         );
     }
 
