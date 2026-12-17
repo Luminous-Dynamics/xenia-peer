@@ -7,11 +7,12 @@
 //! key is expanded into transcript-bound session keys for ChaCha20-Poly1305
 //! sealing in `xenia-wire`.
 //!
-//! This is a **hybrid PQ/T authentication profile**, not a fully post-quantum
-//! identity stack: Ed25519 remains one required component. There is no
-//! classical-only fallback in this implementation. The implementation still
-//! requires independent cryptographic review, interoperable test vectors and
-//! deployment-level key-custody controls before production use.
+//! Transcript authentication requires both Ed25519 and FIPS 204 ML-DSA-65
+//! signatures. Ed25519 remains a mandatory classical component, so the peer
+//! identity still depends on a classical signature assumption. There is no
+//! classical-only fallback in this implementation. Independent cryptographic
+//! review, interoperable test vectors and deployment-level key-custody
+//! controls remain required before production use.
 //!
 //! The native implementation uses RustCrypto primitives (`ml-kem`,
 //! `ml-dsa`, `ed25519-dalek`, `hkdf` and `sha2`). The viewer-side
