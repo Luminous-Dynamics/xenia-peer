@@ -310,7 +310,7 @@ pub fn canonical_plan_input_bytes(
         }
     }
 
-    let mut out = b"xenia.workspace.plan-input\\0v1".to_vec();
+    let mut out = b"xenia.workspace.plan-input\0v1".to_vec();
     write_string(&mut out, policy_version);
     write_u64(&mut out, now_ms);
 
