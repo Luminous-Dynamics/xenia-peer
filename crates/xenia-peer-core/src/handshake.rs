@@ -1299,9 +1299,9 @@ mod tests {
         ).is_ok());
 
         // A corrupted Ed25519 signature cannot be rescued by valid ML-DSA.
-        let mut bad_ed25519 = ed25519_signature;
-        bad_ed25519.to_bytes()[0] ^= 0x01;
-        let bad_ed25519 = ed25519_dalek::Signature::from_bytes(&bad_ed25519.to_bytes());
+        let mut bad_ed25519_bytes = ed25519_signature.to_bytes();
+        bad_ed25519_bytes[0] ^= 0x01;
+        let bad_ed25519 = ed25519_dalek::Signature::from_bytes(&bad_ed25519_bytes);
         assert!(HandshakeManager::verify(&ed25519_pk, &transcript, &bad_ed25519).is_err());
         assert!(HandshakeManager::verify_ml_dsa(
             &ml_dsa_pk,
