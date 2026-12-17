@@ -1287,9 +1287,7 @@ mod tests {
         let ed25519_signature = signer.sign(&transcript);
         let ml_dsa_signature = signer.sign_ml_dsa(&transcript);
 
-        assert!(
-            HandshakeManager::verify(&ed25519_pk, &transcript, &ed25519_signature).is_ok()
-        );
+        assert!(HandshakeManager::verify(&ed25519_pk, &transcript, &ed25519_signature).is_ok());
         assert!(
             HandshakeManager::verify_ml_dsa(&ml_dsa_pk, &transcript, &ml_dsa_signature).is_ok()
         );
@@ -1307,9 +1305,7 @@ mod tests {
         let mut bad_ml_dsa = ml_dsa_signature;
         bad_ml_dsa[0] ^= 0x01;
         assert!(HandshakeManager::verify(&ed25519_pk, &transcript, &ed25519_signature).is_ok());
-        assert!(
-            HandshakeManager::verify_ml_dsa(&ml_dsa_pk, &transcript, &bad_ml_dsa).is_err()
-        );
+        assert!(HandshakeManager::verify_ml_dsa(&ml_dsa_pk, &transcript, &bad_ml_dsa).is_err());
     }
 
     #[test]
