@@ -21,7 +21,11 @@
     "reservation_capacity_oversubscriptions": 0,
     "blind_retries_after_unknown": 0,
     "duplicate_dispatches_for_same_request_id": 0,
-    "plan_outputs_missing_intent_commitment_policy_version_or_identity_bound_observation_evidence": 0
+    "plan_outputs_missing_intent_commitment_policy_version_or_identity_bound_observation_evidence": 0,
+    "provider_resource_capacity_namespace_collisions": 0,
+    "dispatch_after_expired_reservation_lease": 0,
+    "terminal_outcomes_without_commitment": 0,
+    "conflicting_terminal_commitment_replays_accepted": 0
   },
   "provisional_performance_targets": {
     "status": "targets_not_results",
@@ -307,6 +311,30 @@
       "class": "evidence",
       "name": "policy version absent",
       "expected": "planner rejects plan"
+    },
+    {
+      "id": "WSP-038",
+      "class": "identity",
+      "name": "same resource ID under two providers",
+      "expected": "capacity tracked independently by provider/resource pair"
+    },
+    {
+      "id": "WSP-039",
+      "class": "reservation",
+      "name": "provider dispatch at or after reservation lease expiry",
+      "expected": "reservation becomes Expired and dispatch is rejected"
+    },
+    {
+      "id": "WSP-040",
+      "class": "reconciliation",
+      "name": "provider terminal outcome missing evidence commitment",
+      "expected": "reject reconciliation; preserve UNKNOWN and capacity hold"
+    },
+    {
+      "id": "WSP-041",
+      "class": "reconciliation",
+      "name": "conflicting outcome or release receipt replay",
+      "expected": "reject conflicting commitment; exact receipt replay is idempotent"
     }
   ],
   "comparators": [
