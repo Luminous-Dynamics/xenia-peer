@@ -1,33 +1,33 @@
 // Copyright (C) 2024-2026 Tristan Stoltz / Luminous Dynamics
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-//! # xenia-handshake — ML-KEM session establishment
+//! # xenia-handshake — hybrid ML-KEM session establishment and authentication
 //!
-//! Combines ML-KEM-768 key encapsulation with classical Ed25519 identity
-//! verification to derive a hybrid root key, then derives transcript-bound
-//! session keys suitable for ChaCha20-Poly1305 AEAD sealing of the xenia-wire
-//! envelope.
+//! Combines ML-KEM-768 key encapsulation with transcript authentication that
+//! requires BOTH Ed25519 and FIPS 204 ML-DSA-65 signatures. The derived root
+//! key is expanded into transcript-bound session keys for ChaCha20-Poly1305
+//! sealing in `xenia-wire`.
 //!
-//! This crate is **not at the final PQ profile yet**: Ed25519 remains the
-//! authentication signature. ML-DSA/SLH-DSA transcript authentication is
-//! tracked in `docs/crypto/FULL_PQC_MIGRATION_PLAN.md`.
+//! This is a **hybrid PQ/T authentication profile**, not a fully post-quantum
+//! identity stack: Ed25519 remains one required component. There is no
+//! classical-only fallback in this implementation. The implementation still
+//! requires independent cryptographic review, interoperable test vectors and
+//! deployment-level key-custody controls before production use.
 //!
-//! Fresh implementation against RustCrypto primitives (`ml-kem`,
-//! `ed25519-dalek`, `hkdf`, `sha2`). API shape aligned with Symthaea's
-//! `swarm/pqc_handshake.rs` so the migration is mechanical, but zero
-//! cross-repo coupling.
+//! The native implementation uses RustCrypto primitives (`ml-kem`,
+//! `ml-dsa`, `ed25519-dalek`, `hkdf` and `sha2`). The viewer-side
+//! `xenia-wire::handshake` implementation is maintained separately and must
+//! remain byte-compatible through the shared cross-implementation tests.
 //!
 //! ## Protocol
 //!
 //! ```text
 //! Phase 1 — Identity exchange
-//!   Both sides publish their Ed25519 verifying keys and fresh nonces.
+//!   Both sides publish Ed25519 and ML-DSA-65 verifying keys, plus fresh nonces.
 //!
 //! Phase 2 — KEM encapsulation
 //!   Initiator receives responder's ML-KEM-768 public key.
-//!   Initiator calls `encapsulate()`: generates shared secret, produces
-//!   ciphertext, derives session key.
-//!   Responder calls `decapsulate()`: recovers shared secret from the
-//!   ciphertext, derives the same session key.
+//!   Initiator encapsulates, producing a ciphertext and shared secret.
+//!   Responder decapsulates the ciphertext to recover the same shared secret.
 //!
 //! Phase 3 — Root key derivation
 //!   root_key = HKDF-SHA256(
@@ -44,16 +44,19 @@
 //!   )
 //! ```
 //!
-//! Both classical authentication (Ed25519 signature) and PQ key establishment
-//! (ML-KEM) must succeed. ML-KEM mitigates passive harvest-now-decrypt-later
-//! risk for session key establishment, but Ed25519 is still quantum-vulnerable
-//! for active impersonation until transcript signatures move to ML-DSA/SLH-DSA.
+//! Both Ed25519 and ML-DSA-65 transcript signatures must verify; both are
+//! mandatory and cover the domain-separated handshake transcript. ML-KEM-768
+//! provides post-quantum key establishment against passive harvest-now,
+//! decrypt-later exposure, subject to implementation and key-erasure
+//! assumptions. The required ML-DSA-65 signature supplies the post-quantum
+//! authentication component; Ed25519 remains a classical additional component.
 //!
 //! ## References
-//! - NIST FIPS 203 (2024) — ML-KEM specification
+//! - NIST FIPS 203 — ML-KEM
+//! - NIST FIPS 204 — ML-DSA
+//! - RFC 8032 — Ed25519 (classical additional authentication component)
 //! - Bindel et al. (2019) — hybrid key exchange in TLS 1.3
-//! - RFC 8032 — Ed25519 (current classical authentication layer)
-//! - Full-PQC migration plan — `docs/crypto/FULL_PQC_MIGRATION_PLAN.md`
+//! - `docs/crypto/FULL_PQC_MIGRATION_PLAN.md` — migration stages and remaining work
 
 use std::collections::HashMap;
 use std::time::SystemTime;
