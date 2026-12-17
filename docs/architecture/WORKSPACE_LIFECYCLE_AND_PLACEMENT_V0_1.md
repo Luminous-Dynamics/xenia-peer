@@ -61,7 +61,7 @@ This resembles Kubernetes' Filter-before-Score workflow and OpenStack Placement'
 
 ### 2. Uncertainty is a first-class result
 
-Each observation has a source, observation time, maximum age, provider identity, and opaque commitment. Future-dated, stale, missing-source, or missing-commitment records are not silently treated as current. A required latency bound with unknown latency is a rejection, not an optimistic zero.
+Each observation has a source, collector-assigned observation time, maximum age, provider/resource identity, and opaque commitment. The canonical intent commitment is required and copied into the plan; each observation commitment is retained with the provider/resource identity it describes. Future-dated, stale, missing-source, or missing-commitment records are not silently treated as current. A required latency bound with unknown latency is a rejection, not an optimistic zero.
 
 A provider adapter must not turn missing information into a permissive default.
 
@@ -90,9 +90,9 @@ The in-memory ReservationLedger is an executable transition reference only. It i
 
 ### 5. Make every decision replayable
 
-A plan carries policy version, generated-at time, ranked eligible resources, rejection reasons, and the observation commitments used. An independent evaluator should be able to reconstruct the exact decision from the canonical intent, policy, and observations.
+A plan carries the canonical intent commitment, policy version, generated-at time, ranked eligible resources, rejection reasons, and observation evidence references bound to provider/resource identity. An independent evaluator should be able to reconstruct the exact decision from the canonical intent, policy, and observations.
 
-The model treats commitments as opaque strings. It does not canonicalize or cryptographically verify them; the adapter/evidence verifier must do that before this can become a trusted production path.
+The model treats commitments as opaque strings. It does not canonicalize or cryptographically verify them; an independent canonical serializer/evidence verifier must validate intent and observation bytes before this can become a trusted production path. Collector timestamps must share the clock domain used by the planner.
 
 ### 6. Preserve domain ownership
 
