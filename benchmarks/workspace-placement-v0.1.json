@@ -67,8 +67,7 @@
       "max"
     ],
     "environment_modes": [
-      "cold",
-      "warm"
+      "warm_after_two_explicit_warmups"
     ],
     "report": [
       "throughput_ops_per_second",
@@ -87,7 +86,8 @@
       "placement_stability",
       "workflow_time_to_ready"
     ],
-    "pareto_frontier_candidate_limit": 2048
+    "pareto_frontier_candidate_limit": 2048,
+    "raw_sample_harness": "crates/xenia-workspace-model/examples/placement_bench.rs"
   },
   "scenarios": [
     {
@@ -366,6 +366,44 @@
       "hypervisor mutation safety",
       "production readiness",
       "comparative performance superiority"
+    ]
+  },
+  "harness": {
+    "source": "crates/xenia-workspace-model/examples/placement_bench.rs",
+    "command": "cargo run --release -p xenia-workspace-model --example placement_bench -- --sizes 1000,10000,100000 --iterations 30",
+    "status": "authored_not_executed",
+    "raw_output": "CSV sample rows plus percentile summary rows on stdout",
+    "objectives": [
+      "latency_first",
+      "pack_first"
+    ],
+    "warmup_iterations": 2,
+    "measurement_boundary": "in-memory plan() call over already-created ResourceObservation values",
+    "excluded": [
+      "provider I/O",
+      "inventory collection",
+      "reservation persistence",
+      "VM provisioning",
+      "workflow readiness",
+      "CPU time",
+      "RSS",
+      "allocations",
+      "cold-start latency"
+    ],
+    "metadata": [
+      "OS",
+      "architecture",
+      "available parallelism",
+      "build profile",
+      "package version",
+      "RUSTC_VERSION when externally provided"
+    ],
+    "external_runner_required": [
+      "CPU model",
+      "CPU governor/power profile",
+      "process affinity",
+      "toolchain exact version",
+      "host memory"
     ]
   }
 }
