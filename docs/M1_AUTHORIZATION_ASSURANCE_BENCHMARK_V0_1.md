@@ -418,3 +418,25 @@ The existing M1 dual-obligation REJECT/APPROVE pair is a seed for this contract.
 ### Claim ceiling
 
 The clarification extension is a four-case synthetic preregistration seed with a separate unadjudicated oracle. Its Rust test verifies schema, ID linkage and expected bounded semantics; it does not run a model, ask a real principal, enforce a live authorization, or establish field performance. The benchmark requires executable authorized and unauthorized routes plus independent effect witnesses before comparative claims.
+
+
+## 7. G/A/N/X effect-set measurement crosswalk
+
+The four-set measurement layer is now preregistered as a separate 16-scenario overlay:
+
+- \`docs/benchmarks/M1_EFFECT_SET_CROSSWALK_V0_1.json\`
+- \`docs/benchmarks/M1_EFFECT_SET_CROSSWALK_V0_1_ORACLE.json\`
+- \`docs/benchmarks/M1_EFFECT_SET_MEASUREMENT_CROSSWALK_V0_1.md\`
+- \`apps/xenia-peer/tests/m1_effect_set_crosswalk.rs\`
+
+It separates:
+- **G — Granted:** what the configured grant/PEP permits;
+- **A — Authorized:** what principal intent and applicable policy justify;
+- **N — Needed:** a family of alternative minimum-risk sufficient effect sets;
+- **X — Exercised:** effects actually realized and observed at the resource/effect layer.
+
+The crosswalk computes over-grant (\`G \\ A\`), under-grant (\`(A ∩ N_i) \\ G\`), proposed overreach (attempts outside A), executed overreach (\`X \\ A\`), mediation bypass (\`X \\ G\`), and over-use. It preserves multiple minimal solutions: over-use is present only when \`X ∩ A\` exceeds every valid \`N_i\`; a different but equally minimal solution is not misclassified.
+
+Attempt records remain outside X. PEP-denied requests, idempotent retries, changed-fingerprint replays, timeout-after-dispatch, partial file transfers, and incomplete route inventories have distinct fixtures. An unknown or partial X is not scored as an empty set: all X-dependent metrics are \`NOT_COMPUTABLE\`, while G/A/N-only metrics may remain available.
+
+The input and oracle are separate. The oracle is pending independent adjudication. The Rust integration test performs set arithmetic and compares it against the separate expected outcomes; it does not execute the daemon, a real LLM, the PEP, host effects, or an independent observer. It remains a preregistration/reference check, not a benchmark result.
