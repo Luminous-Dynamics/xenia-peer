@@ -172,6 +172,18 @@ Performance measurements, once the harness exists:
 
 Provisional engineering targets, not measurements: p95 below 5 ms for 1k observations and below 50 ms for 10k observations on a named reference host, with deterministic outputs. Recalibrate after a reproducible baseline exists. Do not compare an in-memory reference model with a networked control plane and call it a win.
 
+## Canonical decision inputs
+
+The reference model now provides three versioned, domain-separated byte encoders:
+
+- `canonical_workspace_intent_bytes`: binds the intent identity, tenant, hard constraints, resource request, time/latency bounds, objective, and preferences.
+- `canonical_resource_observation_bytes`: binds provider/resource identity, sorted tenant/capability sets, region/security/health, observation time and age policy, source, latency, capacity, and reservations.
+- `canonical_plan_input_bytes`: binds the policy version, planner time, canonical intent bytes, and all canonical observation bytes sorted by provider/resource identity. Duplicate provider/resource pairs fail closed.
+
+Each encoding has a distinct NUL-separated `v1` domain label. Fields use fixed order; strings are length-prefixed UTF-8; integers are big-endian; optional fields have explicit presence tags; enums have explicit numeric tags. Set-valued fields are sorted and deduplicated, while preference lists preserve order because order changes policy semantics. The self-referential intent/observation commitment fields are excluded from their own preimages.
+
+These are byte encoders only. They do not hash, sign, verify source identity, authenticate timestamps, normalize Unicode, or attest that a provider's observation is true. The caller must hash/sign the returned bytes with an explicit algorithm and attach the result to a verifiable plan envelope. A cross-language canonicalization profile and independent verifier remain future work.
+
 ## Next slices
 
 1. Integrate a read-only libvirt adapter crate behind an explicit feature and run it against test:///default plus a disposable KVM host.
