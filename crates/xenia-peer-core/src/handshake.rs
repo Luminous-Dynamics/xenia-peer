@@ -3,8 +3,12 @@
 
 //! Handshake implementation for Xenia.
 //!
-//! Performs a PQC-hybrid (ML-KEM-768 + Ed25519) handshake over a
-//! [`Transport`] to establish a shared session key.
+//! Performs a hybrid PQ/T handshake over a [`Transport`]: ML-KEM-768 for
+//! key establishment and **both Ed25519 and ML-DSA-65** for transcript
+//! authentication. Every signature-bearing handshake message carries both
+//! signatures, and the peer call path verifies both; there is no classical-only
+//! fallback. Ed25519 remains a required classical component, so this is not a
+//! pure post-quantum identity profile.
 
 use crate::transport::TransportKind;
 use crate::{
