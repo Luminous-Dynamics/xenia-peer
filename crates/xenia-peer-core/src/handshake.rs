@@ -3,8 +3,12 @@
 
 //! Handshake implementation for Xenia.
 //!
-//! Performs a PQC-hybrid (ML-KEM-768 + Ed25519) handshake over a
-//! [`Transport`] to establish a shared session key.
+//! Performs a hybrid PQ/T handshake over a [`Transport`]: ML-KEM-768 for
+//! key establishment and **both Ed25519 and ML-DSA-65** for transcript
+//! authentication. Every signature-bearing handshake message carries both
+//! signatures, and the peer call path verifies both; there is no classical-only
+//! fallback. Ed25519 remains a required classical component, so this is not a
+//! pure post-quantum identity profile.
 
 use crate::transport::TransportKind;
 use crate::{
@@ -1250,6 +1254,58 @@ mod tests {
                 .windows(KEM_SUITE_LABEL.len())
                 .any(|w| { w == KEM_SUITE_LABEL.as_bytes() })
         );
+    }
+
+    #[test]
+    fn hybrid_transcript_requires_both_ed25519_and_ml_dsa_signatures() {
+        let signer = HandshakeManager::new();
+        let ed25519_pk = signer.identity_public_key();
+        let ml_dsa_pk = signer.ml_dsa_public_key_bytes();
+
+        let hello_bytes = bincode::serialize(&HandshakeMessage::HostHello {
+            ed25519_pk: signer.identity_public_key_bytes(),
+            ml_dsa_pk,
+            kem_pk: [0x22; ML_KEM_768_PK_LEN],
+            nonce: [0x33; 32],
+            negotiated_context_hash: None,
+        })
+        .unwrap();
+        let viewer_ed25519_pk = [0x44; 32];
+        let viewer_ml_dsa_pk = [0xAA; ML_DSA_65_PK_LEN];
+        let kem_ct = [0x55; ML_KEM_768_CT_LEN];
+        let viewer_nonce = [0x66; 32];
+
+        let transcript = viewer_signature_transcript(
+            &hello_bytes,
+            &viewer_ed25519_pk,
+            &viewer_ml_dsa_pk,
+            &kem_ct,
+            &viewer_nonce,
+        )
+        .unwrap();
+
+        let ed25519_signature = signer.sign(&transcript);
+        let ml_dsa_signature = signer.sign_ml_dsa(&transcript);
+
+        assert!(HandshakeManager::verify(&ed25519_pk, &transcript, &ed25519_signature).is_ok());
+        assert!(
+            HandshakeManager::verify_ml_dsa(&ml_dsa_pk, &transcript, &ml_dsa_signature).is_ok()
+        );
+
+        // A corrupted Ed25519 signature cannot be rescued by valid ML-DSA.
+        let mut bad_ed25519_bytes = ed25519_signature.to_bytes();
+        bad_ed25519_bytes[0] ^= 0x01;
+        let bad_ed25519 = ed25519_dalek::Signature::from_bytes(&bad_ed25519_bytes);
+        assert!(HandshakeManager::verify(&ed25519_pk, &transcript, &bad_ed25519).is_err());
+        assert!(
+            HandshakeManager::verify_ml_dsa(&ml_dsa_pk, &transcript, &ml_dsa_signature).is_ok()
+        );
+
+        // A corrupted ML-DSA signature cannot be rescued by valid Ed25519.
+        let mut bad_ml_dsa = ml_dsa_signature;
+        bad_ml_dsa[0] ^= 0x01;
+        assert!(HandshakeManager::verify(&ed25519_pk, &transcript, &ed25519_signature).is_ok());
+        assert!(HandshakeManager::verify_ml_dsa(&ml_dsa_pk, &transcript, &bad_ml_dsa).is_err());
     }
 
     #[test]
