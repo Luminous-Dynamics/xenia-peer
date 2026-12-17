@@ -277,6 +277,57 @@ fn health_tag(value: NodeHealth) -> u8 {
     }
 }
 
+/// Canonical, replayable bytes for a complete placement decision input.
+///
+/// Binds the policy version, planner time, canonical intent bytes, and every
+/// observation in provider/resource order. Duplicate provider/resource pairs
+/// are rejected rather than silently choosing an order-dependent winner.
+/// Hash/signature creation and verification are intentionally external.
+pub fn canonical_plan_input_bytes(
+    intent: &WorkspaceIntent,
+    observations: &[ResourceObservation],
+    policy_version: &str,
+    now_ms: u64,
+) -> Result<Vec<u8>, PlannerError> {
+    validate_intent(intent)?;
+    if policy_version.trim().is_empty() {
+        return Err(PlannerError::InvalidPolicyVersion);
+    }
+
+    let mut ordered = observations.to_vec();
+    ordered.sort_by(|a, b| {
+        (&a.provider_id, &a.resource_id).cmp(&(&b.provider_id, &b.resource_id))
+    });
+
+    let mut identities = BTreeSet::new();
+    for observation in &ordered {
+        let identity = (observation.provider_id.clone(), observation.resource_id.clone());
+        if !identities.insert(identity.clone()) {
+            return Err(PlannerError::DuplicateObservation {
+                provider_id: identity.0,
+                resource_id: identity.1,
+            });
+        }
+    }
+
+    let mut out = b"xenia.workspace.plan-input\\0v1".to_vec();
+    write_string(&mut out, policy_version);
+    write_u64(&mut out, now_ms);
+
+    let intent_bytes = canonical_workspace_intent_bytes(intent);
+    write_u64(&mut out, intent_bytes.len() as u64);
+    out.extend_from_slice(&intent_bytes);
+
+    write_u64(&mut out, ordered.len() as u64);
+    for observation in &ordered {
+        let observation_bytes = canonical_resource_observation_bytes(observation);
+        write_u64(&mut out, observation_bytes.len() as u64);
+        out.extend_from_slice(&observation_bytes);
+    }
+
+    Ok(out)
+}
+
 pub fn plan(
     intent: &WorkspaceIntent,
     observations: &[ResourceObservation],
@@ -1228,6 +1279,55 @@ mod tests {
             plan(&invalid, &[], "v1", NOW).unwrap_err(),
             PlannerError::InvalidIntent("tenant_id is required")
         );
+    }
+
+    #[test]
+    fn canonical_plan_input_bytes_ignore_observation_order() {
+        let candidates = vec![
+            observation("host-03", Some(20)),
+            observation("host-01", Some(10)),
+            observation("host-02", Some(15)),
+        ];
+        let forward = canonical_plan_input_bytes(
+            &intent(),
+            &candidates,
+            "policy-v1",
+            NOW,
+        )
+        .unwrap();
+        let reverse = canonical_plan_input_bytes(
+            &intent(),
+            &candidates.iter().cloned().rev().collect::<Vec<_>>(),
+            "policy-v1",
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(forward, reverse);
+    }
+
+    #[test]
+    fn canonical_plan_input_bytes_bind_policy_version_and_planner_time() {
+        let candidates = vec![observation("host-01", Some(10))];
+        let base = canonical_plan_input_bytes(&intent(), &candidates, "policy-v1", NOW).unwrap();
+        let new_policy =
+            canonical_plan_input_bytes(&intent(), &candidates, "policy-v2", NOW).unwrap();
+        let new_time = canonical_plan_input_bytes(&intent(), &candidates, "policy-v1", NOW + 1).unwrap();
+        assert_ne!(base, new_policy);
+        assert_ne!(base, new_time);
+    }
+
+    #[test]
+    fn canonical_plan_input_bytes_reject_duplicate_provider_resource_pairs() {
+        let candidate = observation("host-01", Some(10));
+        assert!(matches!(
+            canonical_plan_input_bytes(
+                &intent(),
+                &[candidate.clone(), candidate],
+                "policy-v1",
+                NOW
+            ),
+            Err(PlannerError::DuplicateObservation { .. })
+        ));
     }
 
     #[test]
