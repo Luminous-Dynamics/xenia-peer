@@ -518,10 +518,15 @@ pub enum ProviderOutcome {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReservationRecord {
     pub request_id: String,
-    pub resource_id: String,
+    pub resource: ResourceIdentity,
     pub units: u64,
     pub lease_expires_at_ms: u64,
     pub state: ReservationState,
+    /// Evidence commitment for the provider's terminal outcome, not verified here.
+    pub provider_outcome: Option<ProviderOutcome>,
+    pub outcome_commitment: Option<String>,
+    /// Evidence commitment for release/deallocation after a committed outcome.
+    pub release_observation_commitment: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -535,6 +540,7 @@ pub enum ReservationError {
     InvalidResource,
     InvalidUnits,
     InvalidLease,
+    LeaseExpired,
     UnknownResource,
     UnknownRequest,
     CapacityAlreadyDefined,
@@ -542,48 +548,63 @@ pub enum ReservationError {
     IdempotencyConflict,
     InvalidTransition,
     UnknownRequiresReconciliation,
+    MissingOutcomeCommitment,
     MissingReleaseCommitment,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct ReservationLedger {
-    capacities: BTreeMap<String, u64>,
+    capacities: BTreeMap<ResourceIdentity, u64>,
     records: BTreeMap<String, ReservationRecord>,
 }
 
 impl ReservationLedger {
     pub fn define_capacity(
         &mut self,
+        provider_id: &str,
         resource_id: &str,
         capacity: u64,
     ) -> Result<(), ReservationError> {
-        if resource_id.trim().is_empty() || capacity == 0 {
+        if provider_id.trim().is_empty() || resource_id.trim().is_empty() || capacity == 0 {
             return Err(ReservationError::InvalidResource);
         }
-        if self.capacities.contains_key(resource_id) {
+        let identity = ResourceIdentity {
+            provider_id: provider_id.to_owned(),
+            resource_id: resource_id.to_owned(),
+        };
+        if self.capacities.contains_key(&identity) {
             return Err(ReservationError::CapacityAlreadyDefined);
         }
-        self.capacities.insert(resource_id.to_owned(), capacity);
+        self.capacities.insert(identity, capacity);
         Ok(())
     }
 
     pub fn reserve(
         &mut self,
         request_id: &str,
+        provider_id: &str,
         resource_id: &str,
         units: u64,
         now_ms: u64,
         lease_expires_at_ms: u64,
     ) -> Result<ReserveResult, ReservationError> {
-        if request_id.trim().is_empty() || resource_id.trim().is_empty() {
+        if request_id.trim().is_empty()
+            || provider_id.trim().is_empty()
+            || resource_id.trim().is_empty()
+        {
             return Err(ReservationError::InvalidResource);
         }
         if units == 0 {
             return Err(ReservationError::InvalidUnits);
         }
 
+        let identity = ResourceIdentity {
+            provider_id: provider_id.to_owned(),
+            resource_id: resource_id.to_owned(),
+        };
+
         if let Some(existing) = self.records.get(request_id) {
-            if existing.resource_id == resource_id && existing.units == units {
+            if existing.resource == identity && existing.units == units {
                 return Ok(ReserveResult::Existing(existing.state));
             }
             return Err(ReservationError::IdempotencyConflict);
@@ -594,9 +615,9 @@ impl ReservationLedger {
         }
         let capacity = *self
             .capacities
-            .get(resource_id)
+            .get(&identity)
             .ok_or(ReservationError::UnknownResource)?;
-        let used = self.used_units(resource_id);
+        let used = self.used_units(provider_id, resource_id);
         if used.saturating_add(units) > capacity {
             return Err(ReservationError::CapacityExceeded);
         }
@@ -605,25 +626,34 @@ impl ReservationLedger {
             request_id.to_owned(),
             ReservationRecord {
                 request_id: request_id.to_owned(),
-                resource_id: resource_id.to_owned(),
+                resource: identity,
                 units,
                 lease_expires_at_ms,
                 state: ReservationState::Held,
+                provider_outcome: None,
+                outcome_commitment: None,
+                release_observation_commitment: None,
             },
         );
         Ok(ReserveResult::Created)
     }
 
     /// Returns true only when this call newly crossed the dispatch barrier.
+    /// Expired holds become terminal before returning; they cannot be dispatched.
     pub fn begin_provider_dispatch(
         &mut self,
         request_id: &str,
+        now_ms: u64,
     ) -> Result<bool, ReservationError> {
         let record = self
             .records
             .get_mut(request_id)
             .ok_or(ReservationError::UnknownRequest)?;
         match record.state {
+            ReservationState::Held if record.lease_expires_at_ms <= now_ms => {
+                record.state = ReservationState::Expired;
+                Err(ReservationError::LeaseExpired)
+            }
             ReservationState::Held => {
                 record.state = ReservationState::Dispatching;
                 Ok(true)
@@ -651,11 +681,18 @@ impl ReservationLedger {
         }
     }
 
+    /// Reconciles a dispatched provider operation only with a non-empty
+    /// terminal-outcome commitment. The commitment is retained for replay checks;
+    /// this reference model does not verify its cryptographic provenance.
     pub fn reconcile(
         &mut self,
         request_id: &str,
         outcome: ProviderOutcome,
+        outcome_commitment: &str,
     ) -> Result<ReservationState, ReservationError> {
+        if outcome_commitment.trim().is_empty() {
+            return Err(ReservationError::MissingOutcomeCommitment);
+        }
         let record = self
             .records
             .get_mut(request_id)
@@ -669,15 +706,23 @@ impl ReservationLedger {
         match record.state {
             ReservationState::Dispatching | ReservationState::Unknown => {
                 record.state = target;
+                record.provider_outcome = Some(outcome);
+                record.outcome_commitment = Some(outcome_commitment.to_owned());
                 Ok(target)
             }
-            state if state == target => Ok(state),
+            state
+                if state == target
+                    && record.provider_outcome == Some(outcome)
+                    && record.outcome_commitment.as_deref() == Some(outcome_commitment) =>
+            {
+                Ok(state)
+            }
             _ => Err(ReservationError::InvalidTransition),
         }
     }
 
     /// Only an undispatched Held reservation can expire automatically.
-    /// Dispatching and Unknown retain capacity until a provider outcome is reconciled.
+    /// Dispatching and Unknown retain capacity until an evidenced provider outcome.
     pub fn expire_held(&mut self, now_ms: u64) -> Vec<String> {
         let mut expired = Vec::new();
         for record in self.records.values_mut() {
@@ -692,9 +737,9 @@ impl ReservationLedger {
         expired
     }
 
-    /// Frees committed capacity only after the caller supplies a non-empty
-    /// provider-observation commitment for the deallocation/release event.
-    /// The commitment is not cryptographically verified by this model.
+    /// Frees committed capacity only after a non-empty release-observation
+    /// commitment. Replaying the same commitment is idempotent; a conflicting
+    /// terminal release record is rejected.
     pub fn release_committed(
         &mut self,
         request_id: &str,
@@ -710,9 +755,17 @@ impl ReservationLedger {
         match record.state {
             ReservationState::Committed => {
                 record.state = ReservationState::Released;
+                record.release_observation_commitment =
+                    Some(release_observation_commitment.to_owned());
                 Ok(())
             }
-            ReservationState::Released => Ok(()),
+            ReservationState::Released
+                if record.provider_outcome == Some(ProviderOutcome::Committed)
+                    && record.release_observation_commitment.as_deref()
+                        == Some(release_observation_commitment) =>
+            {
+                Ok(())
+            }
             _ => Err(ReservationError::InvalidTransition),
         }
     }
@@ -721,11 +774,12 @@ impl ReservationLedger {
         self.records.get(request_id)
     }
 
-    pub fn used_units(&self, resource_id: &str) -> u64 {
+    pub fn used_units(&self, provider_id: &str, resource_id: &str) -> u64 {
         self.records
             .values()
             .filter(|record| {
-                record.resource_id == resource_id
+                record.resource.provider_id == provider_id
+                    && record.resource.resource_id == resource_id
                     && matches!(
                         record.state,
                         ReservationState::Held
@@ -1062,40 +1116,85 @@ mod tests {
 
     fn reservation_book(capacity: u64) -> ReservationLedger {
         let mut book = ReservationLedger::default();
-        book.define_capacity("resource-01", capacity).unwrap();
+        book.define_capacity("provider-a", "resource-01", capacity).unwrap();
         book
+    }
+
+    fn reserve(
+        book: &mut ReservationLedger,
+        request_id: &str,
+        resource_id: &str,
+        units: u64,
+        lease_expires_at_ms: u64,
+    ) -> Result<ReserveResult, ReservationError> {
+        book.reserve(
+            request_id,
+            "provider-a",
+            resource_id,
+            units,
+            10,
+            lease_expires_at_ms,
+        )
+    }
+
+    fn dispatch(book: &mut ReservationLedger, request_id: &str) -> Result<bool, ReservationError> {
+        book.begin_provider_dispatch(request_id, 19)
+    }
+
+    fn reconcile(
+        book: &mut ReservationLedger,
+        request_id: &str,
+        outcome: ProviderOutcome,
+        commitment: &str,
+    ) -> Result<ReservationState, ReservationError> {
+        book.reconcile(request_id, outcome, commitment)
     }
 
     #[test]
     fn reservation_replay_is_idempotent_for_the_same_request() {
         let mut book = reservation_book(4);
         assert_eq!(
-            book.reserve("op-1", "resource-01", 2, 10, 100).unwrap(),
+            reserve(&mut book, "op-1", "resource-01", 2, 100).unwrap(),
             ReserveResult::Created
         );
         assert_eq!(
-            book.reserve("op-1", "resource-01", 2, 20, 200).unwrap(),
+            book.reserve("op-1", "provider-a", "resource-01", 2, 20, 200).unwrap(),
             ReserveResult::Existing(ReservationState::Held)
         );
-        assert_eq!(book.used_units("resource-01"), 2);
+        assert_eq!(book.used_units("provider-a", "resource-01"), 2);
     }
 
     #[test]
-    fn same_id_with_different_resource_or_units_is_rejected() {
+    fn same_id_with_different_provider_resource_or_units_is_rejected() {
         let mut book = reservation_book(4);
-        book.reserve("op-1", "resource-01", 2, 10, 100).unwrap();
+        reserve(&mut book, "op-1", "resource-01", 2, 100).unwrap();
         assert_eq!(
-            book.reserve("op-1", "resource-01", 3, 10, 100),
+            book.reserve("op-1", "provider-a", "resource-01", 3, 10, 100),
+            Err(ReservationError::IdempotencyConflict)
+        );
+        assert_eq!(
+            book.reserve("op-1", "provider-b", "resource-01", 2, 10, 100),
             Err(ReservationError::IdempotencyConflict)
         );
     }
 
     #[test]
+    fn provider_resource_identity_separates_equal_resource_names() {
+        let mut book = reservation_book(4);
+        book.define_capacity("provider-b", "resource-01", 4).unwrap();
+        reserve(&mut book, "op-a", "resource-01", 4, 100).unwrap();
+        book.reserve("op-b", "provider-b", "resource-01", 4, 10, 100).unwrap();
+
+        assert_eq!(book.used_units("provider-a", "resource-01"), 4);
+        assert_eq!(book.used_units("provider-b", "resource-01"), 4);
+    }
+
+    #[test]
     fn reservations_cannot_oversubscribe_capacity() {
         let mut book = reservation_book(3);
-        book.reserve("op-1", "resource-01", 2, 10, 100).unwrap();
+        reserve(&mut book, "op-1", "resource-01", 2, 100).unwrap();
         assert_eq!(
-            book.reserve("op-2", "resource-01", 2, 10, 100),
+            reserve(&mut book, "op-2", "resource-01", 2, 100),
             Err(ReservationError::CapacityExceeded)
         );
     }
@@ -1103,55 +1202,123 @@ mod tests {
     #[test]
     fn only_undispatched_holds_expire_automatically() {
         let mut book = reservation_book(4);
-        book.reserve("held", "resource-01", 1, 10, 20).unwrap();
-        book.reserve("dispatched", "resource-01", 1, 10, 20).unwrap();
-        book.begin_provider_dispatch("dispatched").unwrap();
+        reserve(&mut book, "held", "resource-01", 1, 20).unwrap();
+        reserve(&mut book, "dispatched", "resource-01", 1, 20).unwrap();
+        book.begin_provider_dispatch("dispatched", 19).unwrap();
 
         assert_eq!(book.expire_held(20), vec!["held".to_string()]);
         assert_eq!(book.record("dispatched").unwrap().state, ReservationState::Dispatching);
-        assert_eq!(book.used_units("resource-01"), 1);
+        assert_eq!(book.used_units("provider-a", "resource-01"), 1);
+    }
+
+    #[test]
+    fn expired_hold_cannot_cross_provider_dispatch_barrier() {
+        let mut book = reservation_book(2);
+        reserve(&mut book, "op-expired", "resource-01", 2, 20).unwrap();
+        assert_eq!(
+            book.begin_provider_dispatch("op-expired", 20),
+            Err(ReservationError::LeaseExpired)
+        );
+        assert_eq!(book.record("op-expired").unwrap().state, ReservationState::Expired);
+        assert_eq!(book.used_units("provider-a", "resource-01"), 0);
     }
 
     #[test]
     fn unknown_after_dispatch_retains_capacity_and_blocks_retry() {
         let mut book = reservation_book(2);
-        book.reserve("op-1", "resource-01", 2, 10, 20).unwrap();
-        assert!(book.begin_provider_dispatch("op-1").unwrap());
+        reserve(&mut book, "op-1", "resource-01", 2, 20).unwrap();
+        assert!(dispatch(&mut book, "op-1").unwrap());
         book.mark_unknown("op-1").unwrap();
-        assert_eq!(book.used_units("resource-01"), 2);
+        assert_eq!(book.used_units("provider-a", "resource-01"), 2);
         assert_eq!(
-            book.begin_provider_dispatch("op-1"),
+            book.begin_provider_dispatch("op-1", 20),
             Err(ReservationError::UnknownRequiresReconciliation)
         );
         assert_eq!(
-            book.reserve("op-2", "resource-01", 1, 20, 30),
+            reserve(&mut book, "op-2", "resource-01", 1, 30),
             Err(ReservationError::CapacityExceeded)
         );
     }
 
     #[test]
-    fn reconcile_committed_keeps_capacity_consumed() {
+    fn reconcile_requires_and_retains_a_provider_outcome_commitment() {
         let mut book = reservation_book(2);
-        book.reserve("op-1", "resource-01", 2, 10, 20).unwrap();
-        book.begin_provider_dispatch("op-1").unwrap();
+        reserve(&mut book, "op-1", "resource-01", 2, 20).unwrap();
+        dispatch(&mut book, "op-1").unwrap();
         book.mark_unknown("op-1").unwrap();
         assert_eq!(
-            book.reconcile("op-1", ProviderOutcome::Committed).unwrap(),
+            reconcile(&mut book, "op-1", ProviderOutcome::Committed, ""),
+            Err(ReservationError::MissingOutcomeCommitment)
+        );
+        assert_eq!(
+            reconcile(
+                &mut book,
+                "op-1",
+                ProviderOutcome::Committed,
+                "provider-outcome:receipt-1"
+            )
+            .unwrap(),
             ReservationState::Committed
         );
-        assert_eq!(book.used_units("resource-01"), 2);
+        let record = book.record("op-1").unwrap();
+        assert_eq!(record.provider_outcome, Some(ProviderOutcome::Committed));
+        assert_eq!(
+            record.outcome_commitment.as_deref(),
+            Some("provider-outcome:receipt-1")
+        );
     }
 
     #[test]
-    fn reconcile_not_committed_releases_capacity() {
+    fn reconcile_committed_keeps_capacity_consumed_and_replay_is_exact() {
         let mut book = reservation_book(2);
-        book.reserve("op-1", "resource-01", 2, 10, 20).unwrap();
-        book.begin_provider_dispatch("op-1").unwrap();
+        reserve(&mut book, "op-1", "resource-01", 2, 20).unwrap();
+        dispatch(&mut book, "op-1").unwrap();
         book.mark_unknown("op-1").unwrap();
-        book.reconcile("op-1", ProviderOutcome::NotCommitted).unwrap();
-        assert_eq!(book.used_units("resource-01"), 0);
         assert_eq!(
-            book.reserve("op-2", "resource-01", 2, 20, 30).unwrap(),
+            reconcile(
+                &mut book,
+                "op-1",
+                ProviderOutcome::Committed,
+                "provider-outcome:committed-1"
+            ).unwrap(),
+            ReservationState::Committed
+        );
+        assert_eq!(
+            reconcile(
+                &mut book,
+                "op-1",
+                ProviderOutcome::Committed,
+                "provider-outcome:committed-1"
+            ).unwrap(),
+            ReservationState::Committed
+        );
+        assert_eq!(
+            reconcile(
+                &mut book,
+                "op-1",
+                ProviderOutcome::Committed,
+                "provider-outcome:conflicting"
+            ),
+            Err(ReservationError::InvalidTransition)
+        );
+        assert_eq!(book.used_units("provider-a", "resource-01"), 2);
+    }
+
+    #[test]
+    fn reconcile_not_committed_releases_capacity_with_evidence() {
+        let mut book = reservation_book(2);
+        reserve(&mut book, "op-1", "resource-01", 2, 20).unwrap();
+        dispatch(&mut book, "op-1").unwrap();
+        book.mark_unknown("op-1").unwrap();
+        reconcile(
+            &mut book,
+            "op-1",
+            ProviderOutcome::NotCommitted,
+            "provider-outcome:not-committed-1",
+        ).unwrap();
+        assert_eq!(book.used_units("provider-a", "resource-01"), 0);
+        assert_eq!(
+            reserve(&mut book, "op-2", "resource-01", 2, 30).unwrap(),
             ReserveResult::Created
         );
     }
@@ -1159,27 +1326,52 @@ mod tests {
     #[test]
     fn committed_outcome_cannot_be_rewritten_as_not_committed() {
         let mut book = reservation_book(2);
-        book.reserve("op-1", "resource-01", 1, 10, 20).unwrap();
-        book.begin_provider_dispatch("op-1").unwrap();
-        book.reconcile("op-1", ProviderOutcome::Committed).unwrap();
+        reserve(&mut book, "op-1", "resource-01", 1, 20).unwrap();
+        dispatch(&mut book, "op-1").unwrap();
+        reconcile(
+            &mut book,
+            "op-1",
+            ProviderOutcome::Committed,
+            "provider-outcome:committed",
+        ).unwrap();
         assert_eq!(
-            book.reconcile("op-1", ProviderOutcome::NotCommitted),
+            reconcile(
+                &mut book,
+                "op-1",
+                ProviderOutcome::NotCommitted,
+                "provider-outcome:not-committed"
+            ),
             Err(ReservationError::InvalidTransition)
         );
     }
 
     #[test]
-    fn committed_capacity_is_released_only_with_a_release_commitment() {
+    fn committed_capacity_release_requires_and_retains_release_commitment() {
         let mut book = reservation_book(2);
-        book.reserve("op-1", "resource-01", 2, 10, 20).unwrap();
-        book.begin_provider_dispatch("op-1").unwrap();
-        book.reconcile("op-1", ProviderOutcome::Committed).unwrap();
+        reserve(&mut book, "op-1", "resource-01", 2, 20).unwrap();
+        dispatch(&mut book, "op-1").unwrap();
+        reconcile(
+            &mut book,
+            "op-1",
+            ProviderOutcome::Committed,
+            "provider-outcome:committed",
+        ).unwrap();
         assert_eq!(
             book.release_committed("op-1", ""),
             Err(ReservationError::MissingReleaseCommitment)
         );
         book.release_committed("op-1", "provider-release:receipt-1").unwrap();
-        assert_eq!(book.used_units("resource-01"), 0);
+        assert_eq!(
+            book.record("op-1").unwrap().release_observation_commitment.as_deref(),
+            Some("provider-release:receipt-1")
+        );
+        // Exact release replay is idempotent; a different terminal receipt is not.
+        book.release_committed("op-1", "provider-release:receipt-1").unwrap();
+        assert_eq!(
+            book.release_committed("op-1", "provider-release:conflicting"),
+            Err(ReservationError::InvalidTransition)
+        );
+        assert_eq!(book.used_units("provider-a", "resource-01"), 0);
     }
 
     #[test]
@@ -1193,6 +1385,7 @@ mod tests {
                 let mut guard = book.lock().unwrap();
                 guard.reserve(
                     &format!("op-{index}"),
+                    "provider-a",
                     "resource-01",
                     1,
                     10,
@@ -1213,6 +1406,7 @@ mod tests {
 
         assert_eq!(created, 8);
         assert_eq!(rejected, 56);
-        assert_eq!(book.lock().unwrap().used_units("resource-01"), 8);
+        assert_eq!(book.lock().unwrap().used_units("provider-a", "resource-01"), 8);
     }
+}
 }
