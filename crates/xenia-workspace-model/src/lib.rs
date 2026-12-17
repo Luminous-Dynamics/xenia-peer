@@ -8,6 +8,9 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Pairwise Pareto evaluation is intentionally bounded in v0.1.
+pub const MAX_PARETO_CANDIDATES: usize = 2_048;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodeHealth {
     Ready,
@@ -143,6 +146,7 @@ pub struct PlanDecision {
 pub enum PlannerError {
     InvalidIntent(&'static str),
     DuplicateObservation { provider_id: String, resource_id: String },
+    ParetoCandidateLimitExceeded { eligible: usize, limit: usize },
 }
 
 pub fn plan(
@@ -192,20 +196,30 @@ pub fn plan(
 
     eligible.sort_by(|a, b| compare_candidates(a, b, intent.preferences.objective));
 
-    let mut frontier = eligible
-        .iter()
-        .filter(|candidate| {
-            !eligible
-                .iter()
-                .any(|other| (other.provider_id != candidate.provider_id
-                    || other.resource_id != candidate.resource_id)
-                    && dominates(other, candidate))
-        })
-        .map(|candidate| ResourceIdentity {
-            provider_id: candidate.provider_id.clone(),
-            resource_id: candidate.resource_id.clone(),
-        })
-        .collect::<Vec<_>>();
+    let mut frontier = if intent.preferences.objective == Objective::ParetoFrontier {
+        if eligible.len() > MAX_PARETO_CANDIDATES {
+            return Err(PlannerError::ParetoCandidateLimitExceeded {
+                eligible: eligible.len(),
+                limit: MAX_PARETO_CANDIDATES,
+            });
+        }
+        eligible
+            .iter()
+            .filter(|candidate| {
+                !eligible
+                    .iter()
+                    .any(|other| (other.provider_id != candidate.provider_id
+                        || other.resource_id != candidate.resource_id)
+                        && dominates(other, candidate))
+            })
+            .map(|candidate| ResourceIdentity {
+                provider_id: candidate.provider_id.clone(),
+                resource_id: candidate.resource_id.clone(),
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     frontier.sort();
 
     let selected = eligible.first().cloned();
@@ -909,6 +923,36 @@ mod tests {
         request.preferences.objective = Objective::PackFirst;
         let packed = plan(&request, &observations, "v1", NOW).unwrap();
         assert_eq!(packed.selected.unwrap().resource_id, "small-slow");
+    }
+
+    #[test]
+    fn non_pareto_planning_handles_ten_thousand_resources() {
+        let observations = (0..10_000)
+            .map(|index| observation(&format!("host-{index:05}"), Some((index % 50) as u32)))
+            .collect::<Vec<_>>();
+        let decision = plan(&intent(), &observations, "v1", NOW).unwrap();
+        assert_eq!(decision.ranked_candidates.len(), 10_000);
+        assert_eq!(
+            decision.selected.as_ref().unwrap().resource_id,
+            "host-00000"
+        );
+        assert!(decision.pareto_frontier.is_empty());
+    }
+
+    #[test]
+    fn pareto_planning_fails_closed_above_the_candidate_bound() {
+        let observations = (0..=MAX_PARETO_CANDIDATES)
+            .map(|index| observation(&format!("host-{index:05}"), Some((index % 50) as u32)))
+            .collect::<Vec<_>>();
+        let mut request = intent();
+        request.preferences.objective = Objective::ParetoFrontier;
+        assert_eq!(
+            plan(&request, &observations, "v1", NOW).unwrap_err(),
+            PlannerError::ParetoCandidateLimitExceeded {
+                eligible: MAX_PARETO_CANDIDATES + 1,
+                limit: MAX_PARETO_CANDIDATES,
+            }
+        );
     }
 
     #[test]
