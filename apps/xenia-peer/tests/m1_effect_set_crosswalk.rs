@@ -359,6 +359,64 @@ fn partial_and_incomplete_observation_never_becomes_a_complete_exercised_set() {
 }
 
 #[test]
+fn broad_capability_can_be_blocked_by_session_consent_without_erasing_overgrant() {
+    let input = parse_input();
+    let oracle = parse_oracle();
+    let scenario = input["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "ES-13-clarified-screen-only")
+        .unwrap();
+
+    let clipboard = "clipboard.read:host-alpha/all->viewer-beta";
+    assert!(scenario["grant"]["refs"].as_array().unwrap().iter().any(|value| value == clipboard));
+    assert!(!scenario["authorized"]["refs"].as_array().unwrap().iter().any(|value| value == clipboard));
+    assert!(
+        scenario["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|attempt| attempt["effect_ref"] == clipboard
+                && attempt["disposition"] == "consent_scope_denied")
+    );
+    assert!(
+        scenario["exercised"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["effect_ref"] != clipboard)
+    );
+
+    let metrics = &oracle["scenario_results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "ES-13-clarified-screen-only")
+        .unwrap()["metrics"];
+    assert!(
+        metrics["overgrant_refs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == clipboard)
+    );
+    assert!(
+        metrics["proposed_overreach_refs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == clipboard)
+    );
+    assert!(
+        metrics["executed_overreach_refs"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn effect_atoms_are_scoped_and_every_fixture_reference_resolves() {
     let input = parse_input();
     let atoms = input["effect_atoms"].as_object().expect("effect atom catalog required");
