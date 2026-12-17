@@ -29,8 +29,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust stable with wasm target
-        uses: dtolnay/rust-toolchain@stable
+      # Match the pinned Rust 1.96.0 used by the primary CI; avoid rolling
+      # stable changing Cargo lockfile resolution beneath this --locked gate.
+      - name: Install pinned Rust 1.96.0 with wasm target
+        uses: dtolnay/rust-toolchain@1.96.0
         with:
           targets: wasm32-unknown-unknown
 
