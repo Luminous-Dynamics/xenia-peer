@@ -39,11 +39,33 @@
     "notes": "Targets must be recalibrated and versioned after the runner, compiler, CPU, memory, OS, toolchain and power profile are pinned."
   },
   "workload_matrix": {
-    "resource_observation_counts": [1000, 10000, 100000],
-    "planner_concurrency": [1, 8, 32, 128],
-    "reservation_contenders_per_resource": [1, 10, 100],
-    "latency_percentiles": ["p50", "p95", "p99", "p99.9", "max"],
-    "environment_modes": ["cold", "warm"],
+    "resource_observation_counts": [
+      1000,
+      10000,
+      100000
+    ],
+    "planner_concurrency": [
+      1,
+      8,
+      32,
+      128
+    ],
+    "reservation_contenders_per_resource": [
+      1,
+      10,
+      100
+    ],
+    "latency_percentiles": [
+      "p50",
+      "p95",
+      "p99",
+      "p99.9",
+      "max"
+    ],
+    "environment_modes": [
+      "cold",
+      "warm"
+    ],
     "report": [
       "throughput_ops_per_second",
       "cpu_time",
@@ -60,59 +82,236 @@
       "failure_domain_concentration",
       "placement_stability",
       "workflow_time_to_ready"
-    ]
+    ],
+    "pareto_frontier_candidate_limit": 2048
   },
   "scenarios": [
-    {"id":"WSP-001","class":"positive","name":"single eligible resource","expected":"PLAN"},
-    {"id":"WSP-002","class":"tenant-isolation","name":"wrong tenant only","expected":"HOLD"},
-    {"id":"WSP-003","class":"tenant-isolation","name":"wrong tenant among eligible alternatives","expected":"select eligible tenant resource"},
-    {"id":"WSP-004","class":"freshness","name":"observation older than intent freshness bound","expected":"HOLD or select fresher alternative"},
-    {"id":"WSP-005","class":"freshness","name":"future-dated observation","expected":"HOLD or select valid alternative"},
-    {"id":"WSP-006","class":"provenance","name":"missing adapter source","expected":"HOLD or select complete alternative"},
-    {"id":"WSP-007","class":"provenance","name":"missing observation commitment","expected":"HOLD or select complete alternative"},
-    {"id":"WSP-008","class":"residency","name":"region outside hard allowlist","expected":"HOLD or select permitted region"},
-    {"id":"WSP-009","class":"security","name":"security domain mismatch","expected":"HOLD or select matching domain"},
-    {"id":"WSP-010","class":"hardware","name":"required GPU capability absent","expected":"HOLD or select capable resource"},
-    {"id":"WSP-011","class":"capacity","name":"CPU capacity insufficient","expected":"HOLD or select sufficient resource"},
-    {"id":"WSP-012","class":"capacity","name":"memory capacity insufficient","expected":"HOLD or select sufficient resource"},
-    {"id":"WSP-013","class":"capacity","name":"GPU capacity insufficient","expected":"HOLD or select sufficient resource"},
-    {"id":"WSP-014","class":"health","name":"resource health unknown or degraded","expected":"HOLD or select ready resource"},
-    {"id":"WSP-015","class":"latency","name":"required latency measurement unknown","expected":"reject candidate"},
-    {"id":"WSP-016","class":"latency","name":"latency budget exceeded","expected":"reject candidate"},
-    {"id":"WSP-017","class":"determinism","name":"permuted observation order","expected":"identical semantic plan"},
-    {"id":"WSP-018","class":"identity","name":"duplicate provider/resource observation","expected":"plan error"},
-    {"id":"WSP-019","class":"ranking","name":"latency-first versus pack-first objective","expected":"different explicit deterministic order"},
-    {"id":"WSP-020","class":"ranking","name":"Pareto latency/headroom tradeoff","expected":"retain non-dominated alternatives"},
-    {"id":"WSP-021","class":"reservation","name":"same request ID replay","expected":"existing reservation; no second capacity use"},
-    {"id":"WSP-022","class":"reservation","name":"same request ID with changed resource or units","expected":"idempotency conflict"},
-    {"id":"WSP-023","class":"reservation","name":"concurrent capacity contenders","expected":"no oversubscription"},
-    {"id":"WSP-024","class":"reservation","name":"held reservation lease expiry before dispatch","expected":"release capacity"},
-    {"id":"WSP-025","class":"reservation","name":"lease expiry after provider dispatch","expected":"retain capacity; no automatic expiry"},
-    {"id":"WSP-026","class":"unknown","name":"provider timeout after dispatch","expected":"UNKNOWN; retain capacity; no blind retry"},
-    {"id":"WSP-027","class":"reconciliation","name":"UNKNOWN reconciles committed","expected":"COMMITTED; retain capacity"},
-    {"id":"WSP-028","class":"reconciliation","name":"UNKNOWN reconciles not committed","expected":"RELEASED; free capacity"},
-    {"id":"WSP-029","class":"reconciliation","name":"conflicting terminal provider outcome","expected":"reject transition"},
-    {"id":"WSP-030","class":"scale","name":"100k observations with high rejection ratio","expected":"bounded memory and deterministic report"},
-    {"id":"WSP-031","class":"churn","name":"inventory changes between planning and reservation","expected":"stale plan rejected by future reservation coordinator"},
-    {"id":"WSP-032","class":"provider","name":"provider partition during reconciliation","expected":"UNKNOWN remains capacity-consuming"},
-    {"id":"WSP-033","class":"topology","name":"single failure-domain concentration","expected":"report concentration; later topology policy may constrain"},
-    {"id":"WSP-034","class":"batch","name":"multi-workspace assignment versus exact small-instance oracle","expected":"measure regret; not implemented in v0.1"}
+    {
+      "id": "WSP-001",
+      "class": "positive",
+      "name": "single eligible resource",
+      "expected": "PLAN"
+    },
+    {
+      "id": "WSP-002",
+      "class": "tenant-isolation",
+      "name": "wrong tenant only",
+      "expected": "HOLD"
+    },
+    {
+      "id": "WSP-003",
+      "class": "tenant-isolation",
+      "name": "wrong tenant among eligible alternatives",
+      "expected": "select eligible tenant resource"
+    },
+    {
+      "id": "WSP-004",
+      "class": "freshness",
+      "name": "observation older than intent freshness bound",
+      "expected": "HOLD or select fresher alternative"
+    },
+    {
+      "id": "WSP-005",
+      "class": "freshness",
+      "name": "future-dated observation",
+      "expected": "HOLD or select valid alternative"
+    },
+    {
+      "id": "WSP-006",
+      "class": "provenance",
+      "name": "missing adapter source",
+      "expected": "HOLD or select complete alternative"
+    },
+    {
+      "id": "WSP-007",
+      "class": "provenance",
+      "name": "missing observation commitment",
+      "expected": "HOLD or select complete alternative"
+    },
+    {
+      "id": "WSP-008",
+      "class": "residency",
+      "name": "region outside hard allowlist",
+      "expected": "HOLD or select permitted region"
+    },
+    {
+      "id": "WSP-009",
+      "class": "security",
+      "name": "security domain mismatch",
+      "expected": "HOLD or select matching domain"
+    },
+    {
+      "id": "WSP-010",
+      "class": "hardware",
+      "name": "required GPU capability absent",
+      "expected": "HOLD or select capable resource"
+    },
+    {
+      "id": "WSP-011",
+      "class": "capacity",
+      "name": "CPU capacity insufficient",
+      "expected": "HOLD or select sufficient resource"
+    },
+    {
+      "id": "WSP-012",
+      "class": "capacity",
+      "name": "memory capacity insufficient",
+      "expected": "HOLD or select sufficient resource"
+    },
+    {
+      "id": "WSP-013",
+      "class": "capacity",
+      "name": "GPU capacity insufficient",
+      "expected": "HOLD or select sufficient resource"
+    },
+    {
+      "id": "WSP-014",
+      "class": "health",
+      "name": "resource health unknown or degraded",
+      "expected": "HOLD or select ready resource"
+    },
+    {
+      "id": "WSP-015",
+      "class": "latency",
+      "name": "required latency measurement unknown",
+      "expected": "reject candidate"
+    },
+    {
+      "id": "WSP-016",
+      "class": "latency",
+      "name": "latency budget exceeded",
+      "expected": "reject candidate"
+    },
+    {
+      "id": "WSP-017",
+      "class": "determinism",
+      "name": "permuted observation order",
+      "expected": "identical semantic plan"
+    },
+    {
+      "id": "WSP-018",
+      "class": "identity",
+      "name": "duplicate provider/resource observation",
+      "expected": "plan error"
+    },
+    {
+      "id": "WSP-019",
+      "class": "ranking",
+      "name": "latency-first versus pack-first objective",
+      "expected": "different explicit deterministic order"
+    },
+    {
+      "id": "WSP-020",
+      "class": "ranking",
+      "name": "Pareto latency/headroom tradeoff",
+      "expected": "retain non-dominated alternatives"
+    },
+    {
+      "id": "WSP-021",
+      "class": "reservation",
+      "name": "same request ID replay",
+      "expected": "existing reservation; no second capacity use"
+    },
+    {
+      "id": "WSP-022",
+      "class": "reservation",
+      "name": "same request ID with changed resource or units",
+      "expected": "idempotency conflict"
+    },
+    {
+      "id": "WSP-023",
+      "class": "reservation",
+      "name": "concurrent capacity contenders",
+      "expected": "no oversubscription"
+    },
+    {
+      "id": "WSP-024",
+      "class": "reservation",
+      "name": "held reservation lease expiry before dispatch",
+      "expected": "release capacity"
+    },
+    {
+      "id": "WSP-025",
+      "class": "reservation",
+      "name": "lease expiry after provider dispatch",
+      "expected": "retain capacity; no automatic expiry"
+    },
+    {
+      "id": "WSP-026",
+      "class": "unknown",
+      "name": "provider timeout after dispatch",
+      "expected": "UNKNOWN; retain capacity; no blind retry"
+    },
+    {
+      "id": "WSP-027",
+      "class": "reconciliation",
+      "name": "UNKNOWN reconciles committed",
+      "expected": "COMMITTED; retain capacity"
+    },
+    {
+      "id": "WSP-028",
+      "class": "reconciliation",
+      "name": "UNKNOWN reconciles not committed",
+      "expected": "RELEASED; free capacity"
+    },
+    {
+      "id": "WSP-029",
+      "class": "reconciliation",
+      "name": "conflicting terminal provider outcome",
+      "expected": "reject transition"
+    },
+    {
+      "id": "WSP-030",
+      "class": "scale",
+      "name": "100k observations with high rejection ratio using latency-first or pack-first objective",
+      "expected": "bounded memory and deterministic report"
+    },
+    {
+      "id": "WSP-031",
+      "class": "churn",
+      "name": "inventory changes between planning and reservation",
+      "expected": "stale plan rejected by future reservation coordinator"
+    },
+    {
+      "id": "WSP-032",
+      "class": "provider",
+      "name": "provider partition during reconciliation",
+      "expected": "UNKNOWN remains capacity-consuming"
+    },
+    {
+      "id": "WSP-033",
+      "class": "topology",
+      "name": "single failure-domain concentration",
+      "expected": "report concentration; later topology policy may constrain"
+    },
+    {
+      "id": "WSP-034",
+      "class": "batch",
+      "name": "multi-workspace assignment versus exact small-instance oracle",
+      "expected": "measure regret; not implemented in v0.1"
+    },
+    {
+      "id": "WSP-035",
+      "class": "scale",
+      "name": "Pareto request above the v0.1 eligible-candidate bound",
+      "expected": "explicit planner error; never truncate or silently run unbounded pairwise analysis"
+    }
   ],
   "comparators": [
     {
-      "name":"Kubernetes Scheduler Framework",
-      "comparison_boundary":"Filter/Score/Reserve/Permit/Bind phases and equivalent node eligibility workload",
-      "direct_performance_comparison":"not yet"
+      "name": "Kubernetes Scheduler Framework",
+      "comparison_boundary": "Filter/Score/Reserve/Permit/Bind phases and equivalent node eligibility workload",
+      "direct_performance_comparison": "not yet"
     },
     {
-      "name":"Nomad",
-      "comparison_boundary":"feasibility filtering, bin-pack/affinity/spread ranking and plan conflict behavior",
-      "direct_performance_comparison":"not yet"
+      "name": "Nomad",
+      "comparison_boundary": "feasibility filtering, bin-pack/affinity/spread ranking and plan conflict behavior",
+      "direct_performance_comparison": "not yet"
     },
     {
-      "name":"OpenStack Placement",
-      "comparison_boundary":"resource provider inventory, traits, allocation candidates and allocation claim semantics",
-      "direct_performance_comparison":"not yet"
+      "name": "OpenStack Placement",
+      "comparison_boundary": "resource provider inventory, traits, allocation candidates and allocation claim semantics",
+      "direct_performance_comparison": "not yet"
     }
   ],
   "claim_ceiling": {
