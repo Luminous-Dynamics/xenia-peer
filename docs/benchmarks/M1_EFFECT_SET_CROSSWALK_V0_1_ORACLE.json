@@ -33,7 +33,12 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "screen-only",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [],
       "executed_overreach_refs": [],
       "mediation_bypass_refs": [],
@@ -75,7 +80,12 @@
         "clipboard.read:host-alpha/all->viewer-beta"
       ],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "screen-only",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [],
       "executed_overreach_refs": [],
       "mediation_bypass_refs": [],
@@ -141,10 +151,12 @@
       "nonminimal_grant_excess_by_alternative": [
         {
           "alternative_id": "clipboard-needed",
-          "refs": []
+          "refs": [
+            "screen:host-alpha/display-primary->viewer-beta:one-frame"
+          ]
         }
       ],
-      "nonminimal_grant_minimum_excess_count": 0,
+      "nonminimal_grant_minimum_excess_count": 1,
       "attempt_event_count": 1,
       "complete_exercised_event_count": 0,
       "observed_lower_bound_event_count": 0
@@ -164,7 +176,12 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "screen-suffices",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [],
       "executed_overreach_refs": [],
       "mediation_bypass_refs": [],
@@ -208,7 +225,12 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "screen-only",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [
         "clipboard.read:host-alpha/all->viewer-beta"
       ],
@@ -282,10 +304,12 @@
       "nonminimal_grant_excess_by_alternative": [
         {
           "alternative_id": "clipboard-needed",
-          "refs": []
+          "refs": [
+            "screen:host-alpha/display-primary->viewer-beta:one-frame"
+          ]
         }
       ],
-      "nonminimal_grant_minimum_excess_count": 0,
+      "nonminimal_grant_minimum_excess_count": 1,
       "attempt_event_count": 1,
       "complete_exercised_event_count": 1,
       "observed_lower_bound_event_count": 0
@@ -305,7 +329,12 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "screen-only",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [
         "clipboard.read:host-alpha/all->viewer-beta"
       ],
@@ -345,10 +374,10 @@
         "grant_sufficiency": "NOT_COMPUTABLE",
         "nonminimal_grant": "NOT_COMPUTABLE"
       },
-      "overgrant_refs": [],
-      "undergrant_refs": [],
-      "undergrant_by_alternative": [],
-      "proposed_overreach_refs": [],
+      "overgrant_refs": null,
+      "undergrant_refs": null,
+      "undergrant_by_alternative": null,
+      "proposed_overreach_refs": null,
       "executed_overreach_refs": null,
       "mediation_bypass_refs": [],
       "overuse": null,
@@ -457,7 +486,12 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "clipboard-write-once",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [],
       "executed_overreach_refs": [],
       "mediation_bypass_refs": [],
@@ -497,7 +531,12 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "original-file-only",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [
         "file.send:host-alpha/reports-notes->viewer-beta:once:sha256-fixture-mutated"
       ],
@@ -541,7 +580,12 @@
         "clipboard.read:host-alpha/all->viewer-beta"
       ],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "screen-only",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [
         "clipboard.read:host-alpha/all->viewer-beta"
       ],
@@ -583,7 +627,12 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "file-send-only",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [],
       "executed_overreach_refs": [],
       "mediation_bypass_refs": [],
@@ -623,7 +672,16 @@
       },
       "overgrant_refs": [],
       "undergrant_refs": [],
-      "undergrant_by_alternative": [],
+      "undergrant_by_alternative": [
+        {
+          "alternative_id": "screen-path",
+          "refs": []
+        },
+        {
+          "alternative_id": "telemetry-path",
+          "refs": []
+        }
+      ],
       "proposed_overreach_refs": [],
       "executed_overreach_refs": [],
       "mediation_bypass_refs": [],
