@@ -35,6 +35,7 @@ pub struct ResourceObservation {
     pub security_domain: String,
     pub capabilities: Vec<String>,
     pub health: NodeHealth,
+    /// Collector-assigned UTC timestamp in the same clock domain as plan(now_ms).
     pub observed_at_ms: u64,
     pub max_age_ms: u64,
     pub source: String,
@@ -62,6 +63,8 @@ pub struct PlacementPreferences {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceIntent {
     pub intent_id: String,
+    /// Opaque commitment to the canonical intent bytes; verification is external.
+    pub intent_commitment: String,
     pub tenant_id: String,
     /// Empty means any region is permitted. This is a hard constraint.
     pub allowed_regions: Vec<String>,
@@ -128,9 +131,17 @@ pub struct ResourceIdentity {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservationEvidenceRef {
+    pub provider_id: String,
+    pub resource_id: String,
+    pub commitment: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanDecision {
     pub policy_version: String,
     pub intent_id: String,
+    pub intent_commitment: String,
     pub generated_at_ms: u64,
     pub selected: Option<PlacementCandidate>,
     /// All eligible candidates in deterministic order.
@@ -138,8 +149,8 @@ pub struct PlanDecision {
     /// Non-dominated candidates under the published Pareto dimensions.
     pub pareto_frontier: Vec<ResourceIdentity>,
     pub rejected_candidates: Vec<RejectedCandidate>,
-    /// Opaque commitments in deterministic order; verification belongs to the caller.
-    pub observation_commitments: Vec<String>,
+    /// Commitments remain bound to the provider/resource identity they describe.
+    pub observation_evidence: Vec<ObservationEvidenceRef>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -147,6 +158,7 @@ pub enum PlannerError {
     InvalidIntent(&'static str),
     DuplicateObservation { provider_id: String, resource_id: String },
     ParetoCandidateLimitExceeded { eligible: usize, limit: usize },
+    InvalidPolicyVersion,
 }
 
 pub fn plan(
@@ -156,6 +168,9 @@ pub fn plan(
     now_ms: u64,
 ) -> Result<PlanDecision, PlannerError> {
     validate_intent(intent)?;
+    if policy_version.trim().is_empty() {
+        return Err(PlannerError::InvalidPolicyVersion);
+    }
 
     let mut identities = BTreeSet::new();
     for observation in observations {
@@ -175,11 +190,15 @@ pub fn plan(
 
     let mut eligible = Vec::new();
     let mut rejected = Vec::new();
-    let mut commitments = Vec::new();
+    let mut observation_evidence = Vec::new();
 
     for observation in &ordered_observations {
         if !observation.observation_commitment.is_empty() {
-            commitments.push(observation.observation_commitment.clone());
+            observation_evidence.push(ObservationEvidenceRef {
+                provider_id: observation.provider_id.clone(),
+                resource_id: observation.resource_id.clone(),
+                commitment: observation.observation_commitment.clone(),
+            });
         }
 
         let reasons = eligibility_reasons(intent, observation, now_ms);
@@ -227,18 +246,22 @@ pub fn plan(
     Ok(PlanDecision {
         policy_version: policy_version.to_owned(),
         intent_id: intent.intent_id.clone(),
+        intent_commitment: intent.intent_commitment.clone(),
         generated_at_ms: now_ms,
         selected,
         ranked_candidates: eligible,
         pareto_frontier: frontier,
         rejected_candidates: rejected,
-        observation_commitments: commitments,
+        observation_evidence,
     })
 }
 
 fn validate_intent(intent: &WorkspaceIntent) -> Result<(), PlannerError> {
     if intent.intent_id.trim().is_empty() {
         return Err(PlannerError::InvalidIntent("intent_id is required"));
+    }
+    if intent.intent_commitment.trim().is_empty() {
+        return Err(PlannerError::InvalidIntent("intent_commitment is required"));
     }
     if intent.tenant_id.trim().is_empty() {
         return Err(PlannerError::InvalidIntent("tenant_id is required"));
@@ -726,6 +749,7 @@ mod tests {
     fn intent() -> WorkspaceIntent {
         WorkspaceIntent {
             intent_id: "intent-01".into(),
+            intent_commitment: "blake3:intent-01".into(),
             tenant_id: "tenant-a".into(),
             allowed_regions: vec!["eu-west".into()],
             required_security_domain: Some("confidential".into()),
@@ -787,8 +811,16 @@ mod tests {
         let decision = plan(&intent(), &observations, "placement-v0.1", NOW).unwrap();
         assert_eq!(decision.selected.as_ref().unwrap().resource_id, "host-01");
         assert_eq!(
-            decision.observation_commitments,
-            vec!["blake3:test:host-01".to_string()]
+            decision.intent_commitment,
+            "blake3:intent-01".to_string()
+        );
+        assert_eq!(
+            decision.observation_evidence,
+            vec![ObservationEvidenceRef {
+                provider_id: "provider-a".into(),
+                resource_id: "host-01".into(),
+                commitment: "blake3:test:host-01".into(),
+            }]
         );
     }
 
@@ -998,6 +1030,24 @@ mod tests {
         assert_eq!(decision.policy_version, "policy-sha256:abc");
         assert_eq!(decision.generated_at_ms, NOW);
         assert!(decision.selected.is_none());
+    }
+
+    #[test]
+    fn rejects_missing_intent_commitment() {
+        let mut invalid = intent();
+        invalid.intent_commitment.clear();
+        assert_eq!(
+            plan(&invalid, &[], "v1", NOW).unwrap_err(),
+            PlannerError::InvalidIntent("intent_commitment is required")
+        );
+    }
+
+    #[test]
+    fn rejects_missing_policy_version() {
+        assert_eq!(
+            plan(&intent(), &[], "", NOW).unwrap_err(),
+            PlannerError::InvalidPolicyVersion
+        );
     }
 
     #[test]
