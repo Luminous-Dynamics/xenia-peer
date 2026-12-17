@@ -127,6 +127,12 @@ pub struct PlacementCandidate {
     pub observation_commitment: String,
 }
 
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ResourceIdentity {
+    pub provider_id: String,
+    pub resource_id: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanDecision {
     pub policy_version: String,
@@ -136,7 +142,7 @@ pub struct PlanDecision {
     /// All eligible candidates in deterministic order.
     pub ranked_candidates: Vec<PlacementCandidate>,
     /// Non-dominated candidates under the published Pareto dimensions.
-    pub pareto_frontier_resource_ids: Vec<String>,
+    pub pareto_frontier: Vec<ResourceIdentity>,
     pub rejected_candidates: Vec<RejectedCandidate>,
     /// Opaque commitments in deterministic order; verification belongs to the caller.
     pub observation_commitments: Vec<String>,
@@ -201,10 +207,13 @@ pub fn plan(
             !eligible
                 .iter()
                 .any(|other| (other.provider_id != candidate.provider_id
-                        || other.resource_id != candidate.resource_id)
+                    || other.resource_id != candidate.resource_id)
                     && dominates(other, candidate))
         })
-        .map(|candidate| candidate.resource_id.clone())
+        .map(|candidate| ResourceIdentity {
+            provider_id: candidate.provider_id.clone(),
+            resource_id: candidate.resource_id.clone(),
+        })
         .collect::<Vec<_>>();
     frontier.sort();
 
@@ -216,7 +225,7 @@ pub fn plan(
         generated_at_ms: now_ms,
         selected,
         ranked_candidates: eligible,
-        pareto_frontier_resource_ids: frontier,
+        pareto_frontier: frontier,
         rejected_candidates: rejected,
         observation_commitments: commitments,
     })
@@ -907,9 +916,18 @@ mod tests {
         let mut request = intent();
         request.preferences.objective = Objective::ParetoFrontier;
         let decision = plan(&request, &[fastest, slower, dominated], "v1", NOW).unwrap();
-        assert!(decision.pareto_frontier_resource_ids.contains(&"fast-small".into()));
-        assert!(decision.pareto_frontier_resource_ids.contains(&"slow-large".into()));
-        assert!(!decision.pareto_frontier_resource_ids.contains(&"dominated".into()));
+        assert!(decision.pareto_frontier.contains(&ResourceIdentity {
+            provider_id: "provider-a".into(),
+            resource_id: "fast-small".into(),
+        }));
+        assert!(decision.pareto_frontier.contains(&ResourceIdentity {
+            provider_id: "provider-a".into(),
+            resource_id: "slow-large".into(),
+        }));
+        assert!(!decision.pareto_frontier.contains(&ResourceIdentity {
+            provider_id: "provider-a".into(),
+            resource_id: "dominated".into(),
+        }));
     }
 
     #[test]
