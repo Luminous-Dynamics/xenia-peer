@@ -168,7 +168,7 @@ pub enum PlannerError {
 /// Strings are encoded as their exact UTF-8 bytes with a u64 big-endian length.
 /// No Unicode normalization or cryptographic hashing is performed here.
 pub fn canonical_workspace_intent_bytes(intent: &WorkspaceIntent) -> Vec<u8> {
-    let mut out = b"xenia.workspace.intent\\0v1".to_vec();
+    let mut out = b"xenia.workspace.intent\0v1".to_vec();
     write_string(&mut out, &intent.intent_id);
     write_string(&mut out, &intent.tenant_id);
     write_string_set(&mut out, &intent.allowed_regions);
@@ -190,7 +190,7 @@ pub fn canonical_workspace_intent_bytes(intent: &WorkspaceIntent) -> Vec<u8> {
 /// fields are encoded in a fixed order. This function does not verify source
 /// identity, timestamp freshness, signatures, or the truth of provider claims.
 pub fn canonical_resource_observation_bytes(observation: &ResourceObservation) -> Vec<u8> {
-    let mut out = b"xenia.workspace.resource-observation\\0v1".to_vec();
+    let mut out = b"xenia.workspace.resource-observation\0v1".to_vec();
     write_string(&mut out, &observation.provider_id);
     write_string(&mut out, &observation.resource_id);
     write_string_set(&mut out, &observation.tenant_allowlist);
