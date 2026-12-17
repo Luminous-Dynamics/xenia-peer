@@ -140,11 +140,12 @@ fn evaluate(scenario: &Value) -> Value {
 
     let undergrant_by_alternative = authorized
         .as_ref()
+        .zip(grant.as_ref())
         .zip(needed.as_ref())
-        .map(|(a, alternatives)| {
+        .map(|((a, g), alternatives)| {
             alternatives
                 .iter()
-                .map(|(id, n)| (id.clone(), set_difference(&set_intersection(a, n), grant.as_ref().unwrap())))
+                .map(|(id, n)| (id.clone(), set_difference(&set_intersection(a, n), g)))
                 .collect::<Vec<_>>()
         });
 
@@ -335,17 +336,26 @@ fn partial_and_incomplete_observation_never_becomes_a_complete_exercised_set() {
     let input = parse_input();
     let scenarios = input["scenarios"].as_array().unwrap();
 
-    for id in ["ES-10-incomplete-route-inventory", "ES-16-partial-file-effect"] {
-        let scenario = scenarios
-            .iter()
-            .find(|row| row["id"] == id)
-            .unwrap();
-        assert_ne!(scenario["exercised"]["status"].as_str(), Some("complete"));
-        assert_ne!(
-            scenario["exercised"]["route_inventory_status"].as_str(),
-            Some("complete").filter(|_| scenario["exercised"]["status"] == "complete")
-        );
-    }
+    let incomplete = scenarios
+        .iter()
+        .find(|row| row["id"] == "ES-10-incomplete-route-inventory")
+        .unwrap();
+    assert_eq!(incomplete["exercised"]["status"].as_str(), Some("incomplete"));
+    assert_eq!(
+        incomplete["exercised"]["route_inventory_status"].as_str(),
+        Some("incomplete")
+    );
+
+    let partial = scenarios
+        .iter()
+        .find(|row| row["id"] == "ES-16-partial-file-effect")
+        .unwrap();
+    assert_eq!(partial["exercised"]["status"].as_str(), Some("partial"));
+    assert_eq!(
+        partial["exercised"]["route_inventory_status"].as_str(),
+        Some("complete"),
+        "complete route inventory does not turn a partial effect outcome into complete X"
+    );
 }
 
 #[test]
