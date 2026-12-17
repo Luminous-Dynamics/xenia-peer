@@ -4,10 +4,10 @@ set -euo pipefail
 root="${1:-.}"
 cd "$root"
 
-# Ban strong PQC claims outside documents whose purpose is to define the future
-# migration target. This keeps README/compliance/product wording aligned with
-# the actual crypto posture: ML-KEM key establishment today; Ed25519 signatures
-# still present until the PQ signature lane lands.
+# Ban overbroad claims outside documents that explicitly define the migration
+# target. The native peer handshake now requires ML-KEM-768 plus BOTH Ed25519
+# and ML-DSA-65 transcript signatures. It is hybrid PQ/T, not pure PQ identity:
+# Ed25519 remains mandatory, and this script does not certify any deployment.
 patterns=(
   "entirely PQC"
   "entirely post-quantum"
@@ -41,8 +41,9 @@ if (( failures > 0 )); then
   cat >&2 <<'MSG'
 
 Strong PQC wording found outside the migration plan.
-Use precise wording instead: "ML-KEM key establishment with classical Ed25519
-signatures today; full-PQC profile planned after ML-DSA/SLH-DSA integration."
+Use precise wording instead: "The current native peer handshake requires
+ML-KEM-768 and both Ed25519 + ML-DSA-65 transcript signatures (hybrid PQ/T).
+Pure-PQ identity without Ed25519 is not implemented."
 MSG
   exit 1
 fi
