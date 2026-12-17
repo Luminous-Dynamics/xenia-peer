@@ -427,9 +427,6 @@ fn validate_intent(intent: &WorkspaceIntent) -> Result<(), PlannerError> {
     if intent.intent_id.trim().is_empty() {
         return Err(PlannerError::InvalidIntent("intent_id is required"));
     }
-    if intent.intent_commitment.trim().is_empty() {
-        return Err(PlannerError::InvalidIntent("intent_commitment is required"));
-    }
     if intent.tenant_id.trim().is_empty() {
         return Err(PlannerError::InvalidIntent("tenant_id is required"));
     }
@@ -1278,6 +1275,26 @@ mod tests {
         assert_eq!(
             plan(&invalid, &[], "v1", NOW).unwrap_err(),
             PlannerError::InvalidIntent("tenant_id is required")
+        );
+    }
+
+    #[test]
+    fn canonical_plan_input_bytes_can_be_computed_before_attaching_commitment() {
+        let mut preimage_intent = intent();
+        preimage_intent.intent_commitment.clear();
+        assert!(!canonical_plan_input_bytes(
+            &preimage_intent,
+            &[observation("host-01", Some(10))],
+            "policy-v1",
+            NOW
+        )
+        .unwrap()
+        .is_empty());
+
+        // Runtime planning still requires the externally computed commitment.
+        assert_eq!(
+            plan(&preimage_intent, &[], "policy-v1", NOW).unwrap_err(),
+            PlannerError::InvalidIntent("intent_commitment is required")
         );
     }
 
