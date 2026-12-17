@@ -144,7 +144,7 @@ Do not build capacity claims from libvirt's legacy virNodeGetInfo CPU-frequency/
 
 ## Benchmark plan
 
-The machine-readable corpus is in benchmarks/workspace-placement-v0.1.json. It is preregistered and unmeasured.
+The machine-readable corpus is in benchmarks/workspace-placement-v0.1.json. It is preregistered and unmeasured. Latency-first and pack-first use deterministic sorting. Exact pairwise Pareto analysis is deliberately bounded to 2,048 eligible candidates in v0.1 and returns an explicit planner error above that bound; it is never silently truncated. The 10k-resource regression fixture exercises the sorted objectives, not Pareto.
 
 Correctness gates are non-compensatory:
 
