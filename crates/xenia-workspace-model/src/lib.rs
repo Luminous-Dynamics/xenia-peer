@@ -191,7 +191,8 @@ pub fn plan(
         .filter(|candidate| {
             !eligible
                 .iter()
-                .any(|other| other.resource_id != candidate.resource_id
+                .any(|other| (other.provider_id != candidate.provider_id
+                        || other.resource_id != candidate.resource_id)
                     && dominates(other, candidate))
         })
         .map(|candidate| candidate.resource_id.clone())
@@ -495,6 +496,7 @@ pub enum ReservationError {
     IdempotencyConflict,
     InvalidTransition,
     UnknownRequiresReconciliation,
+    MissingReleaseCommitment,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -580,11 +582,11 @@ impl ReservationLedger {
                 record.state = ReservationState::Dispatching;
                 Ok(true)
             }
-            ReservationState::Dispatching
-            | ReservationState::Committed
-            | ReservationState::Released
-            | ReservationState::Expired => Ok(false),
+            ReservationState::Dispatching => Ok(false),
             ReservationState::Unknown => Err(ReservationError::UnknownRequiresReconciliation),
+            ReservationState::Committed
+            | ReservationState::Released
+            | ReservationState::Expired => Err(ReservationError::InvalidTransition),
         }
     }
 
@@ -642,6 +644,31 @@ impl ReservationLedger {
         }
         expired.sort();
         expired
+    }
+
+    /// Frees committed capacity only after the caller supplies a non-empty
+    /// provider-observation commitment for the deallocation/release event.
+    /// The commitment is not cryptographically verified by this model.
+    pub fn release_committed(
+        &mut self,
+        request_id: &str,
+        release_observation_commitment: &str,
+    ) -> Result<(), ReservationError> {
+        if release_observation_commitment.trim().is_empty() {
+            return Err(ReservationError::MissingReleaseCommitment);
+        }
+        let record = self
+            .records
+            .get_mut(request_id)
+            .ok_or(ReservationError::UnknownRequest)?;
+        match record.state {
+            ReservationState::Committed => {
+                record.state = ReservationState::Released;
+                Ok(())
+            }
+            ReservationState::Released => Ok(()),
+            _ => Err(ReservationError::InvalidTransition),
+        }
     }
 
     pub fn record(&self, request_id: &str) -> Option<&ReservationRecord> {
@@ -1001,6 +1028,20 @@ mod tests {
             book.reconcile("op-1", ProviderOutcome::NotCommitted),
             Err(ReservationError::InvalidTransition)
         );
+    }
+
+    #[test]
+    fn committed_capacity_is_released_only_with_a_release_commitment() {
+        let mut book = reservation_book(2);
+        book.reserve("op-1", "resource-01", 2, 10, 20).unwrap();
+        book.begin_provider_dispatch("op-1").unwrap();
+        book.reconcile("op-1", ProviderOutcome::Committed).unwrap();
+        assert_eq!(
+            book.release_committed("op-1", ""),
+            Err(ReservationError::MissingReleaseCommitment)
+        );
+        book.release_committed("op-1", "provider-release:receipt-1").unwrap();
+        assert_eq!(book.used_units("resource-01"), 0);
     }
 
     #[test]
