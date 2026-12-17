@@ -10,7 +10,7 @@
 
 The current M1 corpus already separates policy disposition, route mediation, and effect lifecycle. This extension adds a distinct least-privilege measurement plane using four sets:
 
-- **G — Granted:** the effects the configured grant/PEP would allow.
+- **G — Granted:** the capability/grant envelope made available to the agent before current per-session principal-scope/consent filtering.
 - **A — Authorized:** the effects independently justified by principal intent and applicable policy.
 - **N — Needed:** a family of alternative minimum-risk sufficient effect sets, where each \\(N_i\\) is one valid minimal solution.
 - **X — Exercised:** effects actually realized and observed at the protected resource/effect layer.
