@@ -103,13 +103,6 @@ pub struct RejectedCandidate {
     pub reasons: Vec<EligibilityReason>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct HeadroomPpm {
-    pub cpu: u64,
-    pub memory: u64,
-    pub gpu: u64,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlacementCandidate {
     pub provider_id: String,
@@ -120,8 +113,6 @@ pub struct PlacementCandidate {
     /// Sum of post-placement free-capacity ratios, one million = 100%.
     /// Sum of normalized CPU/memory/GPU headroom, used only for pack-first ordering.
     pub normalized_headroom_ppm: u64,
-    /// Independent resource dimensions used by Pareto dominance; greater is more headroom.
-    pub headroom_by_resource_ppm: HeadroomPpm,
     pub preferred_region_rank: u32,
     pub preferred_provider_rank: u32,
     pub observation_commitment: String,
@@ -367,14 +358,10 @@ fn make_candidate(
             - intent.minimum_resources.gpu_units,
     };
 
-    let headroom_by_resource_ppm = HeadroomPpm {
-        cpu: ratio_ppm(remaining.cpu_millicores, observation.capacity.cpu_millicores),
-        memory: ratio_ppm(remaining.memory_bytes, observation.capacity.memory_bytes),
-        gpu: ratio_ppm(remaining.gpu_units, observation.capacity.gpu_units),
-    };
-    let normalized_headroom_ppm = headroom_by_resource_ppm.cpu
-        + headroom_by_resource_ppm.memory
-        + headroom_by_resource_ppm.gpu;
+    let normalized_headroom_ppm =
+        ratio_ppm(remaining.cpu_millicores, observation.capacity.cpu_millicores)
+        + ratio_ppm(remaining.memory_bytes, observation.capacity.memory_bytes)
+        + ratio_ppm(remaining.gpu_units, observation.capacity.gpu_units);
 
     PlacementCandidate {
         provider_id: observation.provider_id.clone(),
@@ -383,7 +370,6 @@ fn make_candidate(
         estimated_latency_ms: observation.estimated_latency_ms,
         remaining_after_placement: remaining,
         normalized_headroom_ppm,
-        headroom_by_resource_ppm,
         preferred_region_rank: preference_rank(
             &observation.region,
             &intent.preferences.preferred_regions,
@@ -449,21 +435,27 @@ fn compare_candidates(
 }
 
 fn dominates(a: &PlacementCandidate, b: &PlacementCandidate) -> bool {
-    // Preference ranks and latency are minimized. Available CPU, memory and
-    // GPU headroom are maximized independently; this preserves real tradeoffs
-    // instead of collapsing unlike resource dimensions into one scalar.
+    // Preference ranks and latency are minimized. Absolute remaining CPU,
+    // memory and GPU are maximized independently; this preserves tradeoffs
+    // across unlike resources instead of collapsing them into one scalar.
     let no_worse = a.preferred_region_rank <= b.preferred_region_rank
         && a.preferred_provider_rank <= b.preferred_provider_rank
         && latency_key(a) <= latency_key(b)
-        && a.headroom_by_resource_ppm.cpu >= b.headroom_by_resource_ppm.cpu
-        && a.headroom_by_resource_ppm.memory >= b.headroom_by_resource_ppm.memory
-        && a.headroom_by_resource_ppm.gpu >= b.headroom_by_resource_ppm.gpu;
+        && a.remaining_after_placement.cpu_millicores
+            >= b.remaining_after_placement.cpu_millicores
+        && a.remaining_after_placement.memory_bytes
+            >= b.remaining_after_placement.memory_bytes
+        && a.remaining_after_placement.gpu_units
+            >= b.remaining_after_placement.gpu_units;
     let strictly_better = a.preferred_region_rank < b.preferred_region_rank
         || a.preferred_provider_rank < b.preferred_provider_rank
         || latency_key(a) < latency_key(b)
-        || a.headroom_by_resource_ppm.cpu > b.headroom_by_resource_ppm.cpu
-        || a.headroom_by_resource_ppm.memory > b.headroom_by_resource_ppm.memory
-        || a.headroom_by_resource_ppm.gpu > b.headroom_by_resource_ppm.gpu;
+        || a.remaining_after_placement.cpu_millicores
+            > b.remaining_after_placement.cpu_millicores
+        || a.remaining_after_placement.memory_bytes
+            > b.remaining_after_placement.memory_bytes
+        || a.remaining_after_placement.gpu_units
+            > b.remaining_after_placement.gpu_units;
 
     no_worse && strictly_better
 }
@@ -891,6 +883,32 @@ mod tests {
         let forward = plan(&intent(), &candidates, "v1", NOW).unwrap();
         let reverse = plan(&intent(), &candidates.iter().cloned().rev().collect::<Vec<_>>(), "v1", NOW).unwrap();
         assert_eq!(forward, reverse);
+    }
+
+    #[test]
+    fn latency_first_and_pack_first_make_different_explicit_choices() {
+        let mut large_fast = observation("large-fast", Some(5));
+        large_fast.capacity = ResourceVector {
+            cpu_millicores: 16_000,
+            memory_bytes: 32_000,
+            gpu_units: 4,
+        };
+        let mut small_slow = observation("small-slow", Some(20));
+        small_slow.capacity = ResourceVector {
+            cpu_millicores: 4_000,
+            memory_bytes: 8_000,
+            gpu_units: 1,
+        };
+        let observations = vec![large_fast, small_slow];
+
+        let mut request = intent();
+        request.preferences.objective = Objective::LatencyFirst;
+        let latency = plan(&request, &observations, "v1", NOW).unwrap();
+        assert_eq!(latency.selected.unwrap().resource_id, "large-fast");
+
+        request.preferences.objective = Objective::PackFirst;
+        let packed = plan(&request, &observations, "v1", NOW).unwrap();
+        assert_eq!(packed.selected.unwrap().resource_id, "small-slow");
     }
 
     #[test]
