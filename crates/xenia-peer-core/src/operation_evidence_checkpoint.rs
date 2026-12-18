@@ -1136,4 +1136,140 @@ mod tests {
             Err(OperationJournalCheckpointError::InvalidConsistencyProof)
         ));
     }
+
+    #[test]
+    fn merkle_inclusion_paths_cover_every_leaf_position() {
+        for tree_size in 1..=96 {
+            let records = record_hashes(tree_size);
+            let leaves = records.iter().map(operation_wal_merkle_leaf).collect::<Vec<_>>();
+            let root = operation_wal_merkle_root(&records);
+            for leaf_index in 0..tree_size {
+                let path = merkle_inclusion_path(&leaves, leaf_index).unwrap();
+                assert!(
+                    verify_merkle_inclusion_path(
+                        leaves[leaf_index],
+                        leaf_index as u64,
+                        tree_size as u64,
+                        &path,
+                        &root,
+                    ),
+                    "valid inclusion proof rejected: index={leaf_index}, size={tree_size}"
+                );
+                if !path.is_empty() {
+                    let mut altered = path.clone();
+                    altered[0][0] ^= 1;
+                    assert!(
+                        !verify_merkle_inclusion_path(
+                            leaves[leaf_index],
+                            leaf_index as u64,
+                            tree_size as u64,
+                            &altered,
+                            &root,
+                        ),
+                        "altered inclusion proof accepted: index={leaf_index}, size={tree_size}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn durable_wal_replay_reproduces_the_same_checkpoint() {
+        let dir = temp_dir();
+        let path = dir.join("session.wal");
+        let session = [41; 32];
+        let host = SigningKey::from_bytes(&[42; 32]);
+        let context = OperationContext {
+            session_fingerprint: session,
+            lane: M1Permission::InjectInput,
+            direction: OperationDirection::ViewerToHost,
+            resource_digest: [3; 32],
+            consent_reference_digest: [4; 32],
+            policy_digest: [5; 32],
+            authority_commitment_digest: Some([6; 32]),
+            authority_epoch: Some(7),
+        };
+        let original_checkpoint;
+        {
+            let mut journal = DurableOperationEvidenceJournal::open(&path, session, 900)
+                .unwrap_or_else(|error| panic!("open original WAL: {error}"));
+            journal
+                .admit(OperationId([42; 16]), 1, context, 1, [10; 32])
+                .unwrap_or_else(|error| panic!("durable admission: {error}"));
+            journal
+                .mark_attempted(OperationId([42; 16]), 2, [11; 32])
+                .unwrap_or_else(|error| panic!("durable attempt: {error}"));
+            journal
+                .mark_committed(OperationId([42; 16]), 3, [12; 32])
+                .unwrap_or_else(|error| panic!("durable commit: {error}"));
+            original_checkpoint = OperationJournalCheckpoint::sign(&journal, &host, 1000)
+                .unwrap_or_else(|error| panic!("sign initial checkpoint: {error}"));
+            assert_eq!(
+                journal.record_hashes().len() as u64,
+                journal.journal_sequence()
+            );
+        }
+        {
+            let journal = DurableOperationEvidenceJournal::open(&path, session, 900)
+                .unwrap_or_else(|error| panic!("reopen WAL: {error}"));
+            let restored_checkpoint = OperationJournalCheckpoint::sign(&journal, &host, 1000)
+                .unwrap_or_else(|error| panic!("sign restored checkpoint: {error}"));
+            assert_eq!(restored_checkpoint, original_checkpoint);
+            assert_eq!(
+                journal.record_hashes().last().copied(),
+                Some(journal.wal_chain_digest())
+            );
+        }
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn checkpoints_reject_clock_session_and_host_key_changes() {
+        let host = SigningKey::from_bytes(&[51; 32]);
+        let trusted = host.verifying_key().to_bytes();
+        let records = record_hashes(11);
+        let previous = checkpoint(&records[..6], [5; 32], 111, &host, 10);
+        let wrong_session = checkpoint(&records, [6; 32], 111, &host, 11);
+        assert_eq!(
+            verify_checkpoint_monotonic(&previous, &wrong_session, &trusted),
+            Err(OperationJournalCheckpointError::SessionMismatch)
+        );
+        let wrong_clock = checkpoint(&records, [5; 32], 112, &host, 11);
+        assert_eq!(
+            verify_checkpoint_monotonic(&previous, &wrong_clock, &trusted),
+            Err(OperationJournalCheckpointError::ClockDomainMismatch)
+        );
+        let other_host = SigningKey::from_bytes(&[52; 32]);
+        let changed_key = checkpoint(&records, [5; 32], 111, &other_host, 11);
+        assert_eq!(
+            verify_checkpoint_monotonic(&previous, &changed_key, &trusted),
+            Err(OperationJournalCheckpointError::TrustedHostKeyMismatch)
+        );
+    }
+
+    #[test]
+    fn first_checkpoint_can_be_pinned_as_an_explicit_trust_on_first_use_anchor() {
+        let host = SigningKey::from_bytes(&[61; 32]);
+        let trusted_host = host.verifying_key().to_bytes();
+        let records = record_hashes(19);
+        let initial = checkpoint(&records, [7; 32], 222, &host, 50);
+        let mut bundle = OperationJournalWitnessBundle::new(
+            None,
+            initial,
+            None,
+            &trusted_host,
+        )
+        .unwrap();
+        let witness = SigningKey::from_bytes(&[62; 32]);
+        bundle.sign_with(&witness, &trusted_host, 51).unwrap();
+        bundle
+            .verify_quorum(
+                None,
+                &trusted_host,
+                &[witness.verifying_key().to_bytes()],
+                1,
+            )
+            .unwrap();
+    }
+
 }
