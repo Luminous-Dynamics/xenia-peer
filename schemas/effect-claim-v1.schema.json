@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xenia.luminous-dynamics.org/schemas/effect-claim/v1",
+  "title": "Xenia Effect Evidence Claim v1",
+  "description": "Payload schema only. A DSSE envelope may sign the exact canonical payload bytes; this schema does not define issuer trust or entailment.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_type",
+    "claimType",
+    "subject",
+    "issuer",
+    "provenance",
+    "freshness",
+    "evidenceDigest",
+    "verifierRuleSet"
+  ],
+  "properties": {
+    "_type": {
+      "const": "https://xenia.luminous-dynamics.org/attestation/effect-claim/v1"
+    },
+    "claimType": {
+      "enum": [
+        "AuthorizationAdmitted",
+        "AttemptDurablyRecorded",
+        "AttemptIndependentlyAnchored",
+        "JournalPrefixAnchored",
+        "OwnerCommitted",
+        "OwnerNotCommitted",
+        "OwnerOutcomeUnknown",
+        "LocalTransportAccepted",
+        "PeerReceived",
+        "ApplicationObserved",
+        "ReconciledCommitted",
+        "ReconciledNotCommitted",
+        "ReconciledObserved"
+      ]
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operationId",
+        "sessionFingerprint",
+        "operationContextDigest",
+        "policyDigest",
+        "assuranceTier",
+        "authorityEpoch",
+        "lane",
+        "direction",
+        "resourceScopeDigest"
+      ],
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "sessionFingerprint": {
+          "$ref": "#/$defs/digest32"
+        },
+        "operationContextDigest": {
+          "$ref": "#/$defs/digest32"
+        },
+        "policyDigest": {
+          "$ref": "#/$defs/digest32"
+        },
+        "assuranceTier": {
+          "enum": [
+            "A0EphemeralStream",
+            "A1ReversibleInteraction",
+            "A2StateChanging",
+            "A3IrreversibleHighImpact",
+            "LegacyUnclassified"
+          ]
+        },
+        "authorityEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709552000
+        },
+        "lane": {
+          "enum": [
+            "StreamFrame",
+            "StreamTelemetry",
+            "StreamAudio",
+            "InjectInput",
+            "ReadHostClipboard",
+            "WriteHostClipboard",
+            "SendFileToViewer",
+            "ReceiveFileFromViewer"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "HostToViewer",
+            "ViewerToHost"
+          ]
+        },
+        "resourceScopeDigest": {
+          "$ref": "#/$defs/digest32"
+        },
+        "attemptEventHash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/digest32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "issuer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "issuerId",
+        "keyId",
+        "keyEpoch",
+        "role",
+        "componentId",
+        "componentVersion"
+      ],
+      "properties": {
+        "issuerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "keyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "keyEpoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "role": {
+          "enum": [
+            "PolicyEngine",
+            "LocalJournal",
+            "JournalWitness",
+            "EffectOwner",
+            "LocalEffectCoordinator",
+            "TransportAdapter",
+            "PeerEndpoint",
+            "ApplicationObserver",
+            "ReconciliationAuthority"
+          ]
+        },
+        "componentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "componentVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parentClaimDigests"
+      ],
+      "properties": {
+        "parentClaimDigests": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/digest32"
+          }
+        }
+      }
+    },
+    "eventReference": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "journalSequence",
+        "eventSequence",
+        "eventHash"
+      ],
+      "properties": {
+        "journalSequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eventSequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eventHash": {
+          "$ref": "#/$defs/digest32"
+        },
+        "witnessGeneration": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "witnessHeadDigest": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/digest32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis",
+        "clockDomainId"
+      ],
+      "properties": {
+        "basis": {
+          "enum": [
+            "MonotonicClockDomain",
+            "WallClockWindow",
+            "ChallengeNonce",
+            "WitnessGeneration"
+          ]
+        },
+        "clockDomainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "monotonicTicks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "challengeNonceDigest": {
+          "$ref": "#/$defs/digest32"
+        },
+        "witnessGeneration": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "const": "MonotonicClockDomain"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "monotonicTicks"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "const": "WallClockWindow"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "issuedAt",
+              "expiresAt"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "const": "ChallengeNonce"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "challengeNonceDigest"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "const": "WitnessGeneration"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "witnessGeneration"
+            ]
+          }
+        }
+      ]
+    },
+    "evidenceDigest": {
+      "$ref": "#/$defs/digest32"
+    },
+    "verifierRuleSet": {
+      "type": "string",
+      "format": "uri",
+      "minLength": 1,
+      "maxLength": 512
+    }
+  },
+  "$defs": {
+    "digest32": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}
