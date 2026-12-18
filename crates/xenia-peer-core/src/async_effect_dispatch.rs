@@ -1004,9 +1004,6 @@ impl TransportDispatchGate {
         not_committed_at_ticks: u64,
         not_committed_evidence_digest: [u8; 32],
     ) -> Result<DispatchGuard, DurableDispatchStartError> {
-        if not_committed_at_ticks <= attempted_at_ticks {
-            return Err(DurableDispatchStartError::InvalidTickOrder);
-        }
         if permit.gate_id != self.gate_id || !Arc::ptr_eq(&permit.inner, &self.inner) {
             return Err(DurableDispatchStartError::Gate(
                 DispatchGateError::ForeignPermit,
@@ -1019,6 +1016,17 @@ impl TransportDispatchGate {
             return Err(DurableDispatchStartError::Gate(
                 DispatchGateError::JournalInstanceMismatch,
             ));
+        }
+        if not_committed_at_ticks <= attempted_at_ticks {
+            if journal.is_poisoned()
+                || journal
+                    .release_unattempted_dispatch_capability(request.operation_id)
+                    .is_err()
+                || self.return_prepared_permit_to_unattempted(permit).is_err()
+            {
+                self.fail_closed();
+            }
+            return Err(DurableDispatchStartError::InvalidTickOrder);
         }
         let evidence_direction = match request.direction {
             DispatchDirection::HostToViewer => EvidenceDirection::HostToViewer,
