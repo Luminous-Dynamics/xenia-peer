@@ -1,0 +1,361 @@
+{
+  "schema": "xenia-batch-placement-benchmark/v0.1",
+  "workstream": "XENIA-BATCH-001",
+  "status": "preregistered_unmeasured",
+  "implementation": "xenia-workspace-model::batch",
+  "version": "0.1.0",
+  "bounds": {
+    "max_workspaces": 6,
+    "max_resources": 12,
+    "max_search_nodes": 250000,
+    "max_pareto_alternatives": 128,
+    "overflow_behavior": "explicit_error_no_silent_truncation"
+  },
+  "scope": {
+    "provider_mutation": false,
+    "reservation": false,
+    "authorization_issuance": false,
+    "single_workspace_eligibility_reused": true,
+    "complete_batch_or_explicit_unassigned": true,
+    "exact_search_only": true
+  },
+  "objectives": {
+    "latency_first": [
+      "minimize aggregate_latency_ms",
+      "minimize unknown_latency_count",
+      "minimize aggregate_preferred_region_rank",
+      "minimize aggregate_preferred_provider_rank",
+      "minimize active_resource_count",
+      "maximize residual_headroom_ppm"
+    ],
+    "pack_first": [
+      "minimize active_resource_count",
+      "minimize aggregate_latency_ms",
+      "minimize unknown_latency_count",
+      "minimize aggregate_preferred_region_rank",
+      "minimize aggregate_preferred_provider_rank",
+      "maximize residual_headroom_ppm"
+    ],
+    "pareto_frontier": [
+      "minimize aggregate_latency_ms",
+      "minimize unknown_latency_count",
+      "minimize active_resource_count",
+      "minimize aggregate_preferred_region_rank",
+      "minimize aggregate_preferred_provider_rank",
+      "maximize residual_headroom_ppm"
+    ],
+    "scalar_score": "none"
+  },
+  "correctness_gates": {
+    "hard_tenant_region_security_capability_health_freshness_violations": 0,
+    "aggregate_cpu_memory_gpu_oversubscriptions": 0,
+    "duplicate_intent_or_provider_resource_identity_accepts": 0,
+    "nondeterministic_input_permutation_decisions": 0,
+    "silently_partial_batch_successes": 0,
+    "stale_or_future_observation_selections": 0,
+    "missing_policy_or_observation_evidence_bindings": 0,
+    "search_limit_exceeded_but_result_returned": 0
+  },
+  "workloads": {
+    "workspaces": [
+      1,
+      2,
+      4,
+      6
+    ],
+    "resource_counts": [
+      1,
+      2,
+      4,
+      6,
+      12
+    ],
+    "planner_concurrency": [
+      1
+    ],
+    "resource_vectors": [
+      "cpu_millicores",
+      "memory_bytes",
+      "gpu_units"
+    ],
+    "objectives": [
+      "latency_first",
+      "pack_first",
+      "pareto_frontier"
+    ],
+    "latency_percentiles": [
+      "p50",
+      "p95",
+      "p99",
+      "max"
+    ],
+    "measurement_outputs": [
+      "search_nodes",
+      "aggregate_latency_ms",
+      "unknown_latency_count",
+      "active_resource_count",
+      "residual_headroom_ppm",
+      "resource_utilization_by_dimension",
+      "stranded_capacity_by_dimension",
+      "gpu_fragmentation",
+      "tenant_fairness",
+      "failure_domain_concentration",
+      "unassigned_count_by_reason",
+      "decision_churn_after_inventory_change",
+      "cpu_time_ns",
+      "rss_bytes",
+      "allocations_per_plan"
+    ]
+  },
+  "provisional_targets": {
+    "status": "targets_not_results",
+    "note": "Reference-only targets to be calibrated on a named host and toolchain; exact correctness gates take precedence.",
+    "exact_search": {
+      "batch_size": 4,
+      "resource_count": 6,
+      "p95_ms_target": 5
+    },
+    "exact_search_maximum_published_bound": {
+      "batch_size": 6,
+      "resource_count": 12,
+      "p95_ms_target": null,
+      "requirement": "report observed runtime and search_nodes; explicit error above search-node bound"
+    }
+  },
+  "oracle": {
+    "implementation": "test-only Cartesian-product enumeration",
+    "source": "crates/xenia-workspace-model/src/batch.rs",
+    "scenarios": 24,
+    "objective_modes": [
+      "latency_first",
+      "pack_first"
+    ],
+    "independence": "independent enumeration/search shape; shares the single-workspace eligibility function and objective definitions",
+    "status": "authored_not_compiled_or_executed"
+  },
+  "scenarios": [
+    {
+      "id": "BPL-001",
+      "class": "positive",
+      "name": "one workspace one eligible resource",
+      "expected": "complete assignment"
+    },
+    {
+      "id": "BPL-002",
+      "class": "positive",
+      "name": "two workspaces fit on one shared resource",
+      "expected": "both assigned once with aggregate capacity respected"
+    },
+    {
+      "id": "BPL-003",
+      "class": "capacity",
+      "name": "each workspace individually fits but combined demand does not",
+      "expected": "all-or-nothing unassigned with aggregate conflict reason"
+    },
+    {
+      "id": "BPL-004",
+      "class": "global-objective",
+      "name": "latency-first assigns distinct resources globally",
+      "expected": "minimum aggregate latency complete assignment"
+    },
+    {
+      "id": "BPL-005",
+      "class": "global-objective",
+      "name": "pack-first consolidates onto one resource",
+      "expected": "minimum active resources when aggregate capacity permits"
+    },
+    {
+      "id": "BPL-006",
+      "class": "pareto",
+      "name": "single slow shared resource versus two fast resources",
+      "expected": "retain latency/consolidation non-dominated alternatives"
+    },
+    {
+      "id": "BPL-007",
+      "class": "hard-constraint",
+      "name": "one workspace has no tenant-eligible resource",
+      "expected": "no batch plan; explicit per-workspace reason"
+    },
+    {
+      "id": "BPL-008",
+      "class": "hard-constraint",
+      "name": "region and security-domain mismatch",
+      "expected": "ineligible resource never assigned"
+    },
+    {
+      "id": "BPL-009",
+      "class": "hard-constraint",
+      "name": "missing GPU capability or capacity",
+      "expected": "ineligible resource never assigned"
+    },
+    {
+      "id": "BPL-010",
+      "class": "freshness",
+      "name": "stale/future observation",
+      "expected": "ineligible resource never assigned"
+    },
+    {
+      "id": "BPL-011",
+      "class": "unknown",
+      "name": "latency unknown with required per-intent ceiling",
+      "expected": "candidate rejected by single-workspace filter"
+    },
+    {
+      "id": "BPL-012",
+      "class": "soft-preference",
+      "name": "equal latency providers with explicit preference order",
+      "expected": "preference rank breaks tie after primary objective"
+    },
+    {
+      "id": "BPL-013",
+      "class": "determinism",
+      "name": "permuted intent and observation order",
+      "expected": "identical batch decision"
+    },
+    {
+      "id": "BPL-014",
+      "class": "identity",
+      "name": "duplicate intent IDs",
+      "expected": "explicit error"
+    },
+    {
+      "id": "BPL-015",
+      "class": "identity",
+      "name": "duplicate provider/resource observations",
+      "expected": "explicit error"
+    },
+    {
+      "id": "BPL-016",
+      "class": "bounds",
+      "name": "more than six workspaces",
+      "expected": "explicit workspace bound error"
+    },
+    {
+      "id": "BPL-017",
+      "class": "bounds",
+      "name": "more than twelve resources",
+      "expected": "explicit resource bound error"
+    },
+    {
+      "id": "BPL-018",
+      "class": "bounds",
+      "name": "search node limit exceeded",
+      "expected": "explicit error and no partial result"
+    },
+    {
+      "id": "BPL-019",
+      "class": "bounds",
+      "name": "Pareto frontier exceeds 128 alternatives",
+      "expected": "explicit error and no truncated frontier"
+    },
+    {
+      "id": "BPL-020",
+      "class": "canonicalization",
+      "name": "intent and observation input order permutation",
+      "expected": "same canonical batch input bytes"
+    },
+    {
+      "id": "BPL-021",
+      "class": "canonicalization",
+      "name": "policy version/objective/planner time changes",
+      "expected": "canonical batch preimage changes"
+    },
+    {
+      "id": "BPL-022",
+      "class": "canonicalization",
+      "name": "commitment generated after preimage encoding",
+      "expected": "preimage can be created before commitment; runtime planner still rejects absent commitment"
+    },
+    {
+      "id": "BPL-023",
+      "class": "exact-oracle",
+      "name": "24 small deterministic heterogeneous workloads",
+      "expected": "exact DFS matches independent Cartesian oracle for latency-first and pack-first"
+    },
+    {
+      "id": "BPL-024",
+      "class": "fragmentation",
+      "name": "scarce GPU demand across heterogeneous nodes",
+      "expected": "zero GPU oversubscription; report stranded CPU/memory and GPU fragmentation"
+    },
+    {
+      "id": "BPL-025",
+      "class": "fairness",
+      "name": "multiple tenants with disjoint allowlists",
+      "expected": "zero cross-tenant placement; fairness reported per tenant"
+    },
+    {
+      "id": "BPL-026",
+      "class": "stability",
+      "name": "one resource observation changes latency",
+      "expected": "deterministic replan; quantify assignment churn"
+    },
+    {
+      "id": "BPL-027",
+      "class": "reservation-boundary",
+      "name": "plan computed while reservation capacity changes",
+      "expected": "plan is not a reservation; downstream coordinator must revalidate atomically"
+    },
+    {
+      "id": "BPL-028",
+      "class": "provider-uncertainty",
+      "name": "provider partition after plan",
+      "expected": "plan remains non-authoritative; reservation/dispatch state handled by separate lifecycle"
+    },
+    {
+      "id": "BPL-029",
+      "class": "failure-domain",
+      "name": "resources share one failure domain",
+      "expected": "report concentration; no resilience guarantee in v0.1"
+    },
+    {
+      "id": "BPL-030",
+      "class": "search-scale",
+      "name": "six workspaces and twelve resources at bound",
+      "expected": "record search nodes and runtime; explicit search-limit error permitted"
+    },
+    {
+      "id": "BPL-031",
+      "class": "unassigned",
+      "name": "no complete assignment exists despite each workspace having candidates",
+      "expected": "all workspaces explicitly unassigned; no partial plan"
+    }
+  ],
+  "comparators": [
+    {
+      "name": "Kubernetes Scheduler Framework",
+      "boundary": "Filter/Score/Reserve/Permit/Bind phases with same eligible node snapshots and aggregate resource requests",
+      "direct_performance_comparison": "not yet"
+    },
+    {
+      "name": "Nomad",
+      "boundary": "feasibility filtering, bin-pack/affinity/spread, and plan conflict behavior",
+      "direct_performance_comparison": "not yet"
+    },
+    {
+      "name": "OpenStack Placement",
+      "boundary": "provider/resource inventory, traits, allocation candidates and claims",
+      "direct_performance_comparison": "not yet"
+    },
+    {
+      "name": "Karpenter",
+      "boundary": "node provisioning/consolidation only where resource and disruption constraints are matched",
+      "direct_performance_comparison": "not yet"
+    }
+  ],
+  "claim_ceiling": {
+    "exact_reference_tests_may_support": [
+      "bounded exact assignment correctness for encoded synthetic fixtures after tests run",
+      "no aggregate CPU/memory/GPU oversubscription in tested fixtures",
+      "deterministic output for permuted encoded inputs",
+      "cross-check against Cartesian-product oracle for tested small cases"
+    ],
+    "do_not_claim": [
+      "global scheduling optimality above published bounds",
+      "distributed reservation atomicity",
+      "provider provisioning correctness",
+      "production availability or fairness",
+      "comparative performance superiority"
+    ]
+  }
+}
