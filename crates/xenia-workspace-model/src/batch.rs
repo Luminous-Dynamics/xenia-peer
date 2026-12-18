@@ -689,6 +689,235 @@ mod tests {
         }
     }
 
+    fn brute_force_oracle(
+        intents: &[WorkspaceIntent],
+        observations: &[ResourceObservation],
+        objective: BatchObjective,
+    ) -> Option<BatchPlanAlternative> {
+        let mut ordered_intents = intents.to_vec();
+        ordered_intents.sort_by(|a, b| a.intent_id.cmp(&b.intent_id));
+
+        let mut eligible_choices = Vec::new();
+        for intent in &ordered_intents {
+            let decision = plan(intent, observations, "policy-v1", NOW).unwrap();
+            let choices = decision
+                .ranked_candidates
+                .iter()
+                .map(|candidate| BatchAssignment {
+                    intent_id: intent.intent_id.clone(),
+                    resource: ResourceIdentity {
+                        provider_id: candidate.provider_id.clone(),
+                        resource_id: candidate.resource_id.clone(),
+                    },
+                    estimated_latency_ms: candidate.estimated_latency_ms,
+                    preferred_region_rank: candidate.preferred_region_rank,
+                    preferred_provider_rank: candidate.preferred_provider_rank,
+                })
+                .collect::<Vec<_>>();
+            if choices.is_empty() {
+                return None;
+            }
+            eligible_choices.push(choices);
+        }
+
+        fn enumerate(
+            index: usize,
+            ordered_intents: &[WorkspaceIntent],
+            observations: &[ResourceObservation],
+            choices: &[Vec<BatchAssignment>],
+            current: &mut Vec<BatchAssignment>,
+            best: &mut Option<BatchPlanAlternative>,
+            objective: BatchObjective,
+        ) {
+            if index == choices.len() {
+                let mut used = BTreeMap::<ResourceIdentity, ResourceVector>::new();
+                let mut latency = 0u64;
+                let mut unknown = 0usize;
+                let mut region_rank = 0u64;
+                let mut provider_rank = 0u64;
+
+                for assignment in current.iter() {
+                    let intent = ordered_intents
+                        .iter()
+                        .find(|intent| intent.intent_id == assignment.intent_id)
+                        .unwrap();
+                    let entry = used.entry(assignment.resource.clone()).or_default();
+                    entry.cpu_millicores += intent.minimum_resources.cpu_millicores;
+                    entry.memory_bytes += intent.minimum_resources.memory_bytes;
+                    entry.gpu_units += intent.minimum_resources.gpu_units;
+
+                    region_rank += u64::from(assignment.preferred_region_rank);
+                    provider_rank += u64::from(assignment.preferred_provider_rank);
+                    if let Some(value) = assignment.estimated_latency_ms {
+                        latency += u64::from(value);
+                    } else {
+                        latency += u64::from(u32::MAX);
+                        unknown += 1;
+                    }
+                }
+
+                let mut active = 0usize;
+                let mut headroom = 0u64;
+                for (identity, demand) in used {
+                    let observation = observations
+                        .iter()
+                        .find(|observation| {
+                            observation.provider_id == identity.provider_id
+                                && observation.resource_id == identity.resource_id
+                        })
+                        .unwrap();
+                    let free_cpu = observation.capacity.cpu_millicores
+                        - observation.reserved.cpu_millicores;
+                    let free_memory = observation.capacity.memory_bytes
+                        - observation.reserved.memory_bytes;
+                    let free_gpu = observation.capacity.gpu_units
+                        - observation.reserved.gpu_units;
+                    if demand.cpu_millicores > free_cpu
+                        || demand.memory_bytes > free_memory
+                        || demand.gpu_units > free_gpu
+                    {
+                        return;
+                    }
+                    active += 1;
+                    let remaining_cpu = free_cpu - demand.cpu_millicores;
+                    let remaining_memory = free_memory - demand.memory_bytes;
+                    let remaining_gpu = free_gpu - demand.gpu_units;
+                    headroom += ratio(remaining_cpu, observation.capacity.cpu_millicores);
+                    headroom += ratio(remaining_memory, observation.capacity.memory_bytes);
+                    headroom += ratio(remaining_gpu, observation.capacity.gpu_units);
+                }
+
+                let mut assignments = current.clone();
+                assignments.sort_by(|a, b| a.intent_id.cmp(&b.intent_id));
+                let candidate = BatchPlanAlternative {
+                    assignments,
+                    metrics: BatchMetrics {
+                        aggregate_latency_ms: latency,
+                        unknown_latency_count: unknown,
+                        aggregate_preferred_region_rank: region_rank,
+                        aggregate_preferred_provider_rank: provider_rank,
+                        active_resource_count: active,
+                        residual_headroom_ppm: headroom,
+                    },
+                };
+
+                let replace = best.as_ref().is_none_or(|known| {
+                    let ordering = match objective {
+                        BatchObjective::LatencyFirst => candidate.metrics.aggregate_latency_ms
+                            .cmp(&known.metrics.aggregate_latency_ms)
+                            .then(candidate.metrics.unknown_latency_count.cmp(&known.metrics.unknown_latency_count))
+                            .then(candidate.metrics.aggregate_preferred_region_rank.cmp(&known.metrics.aggregate_preferred_region_rank))
+                            .then(candidate.metrics.aggregate_preferred_provider_rank.cmp(&known.metrics.aggregate_preferred_provider_rank))
+                            .then(candidate.metrics.active_resource_count.cmp(&known.metrics.active_resource_count))
+                            .then(known.metrics.residual_headroom_ppm.cmp(&candidate.metrics.residual_headroom_ppm)),
+                        BatchObjective::PackFirst => candidate.metrics.active_resource_count
+                            .cmp(&known.metrics.active_resource_count)
+                            .then(candidate.metrics.aggregate_latency_ms.cmp(&known.metrics.aggregate_latency_ms))
+                            .then(candidate.metrics.unknown_latency_count.cmp(&known.metrics.unknown_latency_count))
+                            .then(candidate.metrics.aggregate_preferred_region_rank.cmp(&known.metrics.aggregate_preferred_region_rank))
+                            .then(candidate.metrics.aggregate_preferred_provider_rank.cmp(&known.metrics.aggregate_preferred_provider_rank))
+                            .then(known.metrics.residual_headroom_ppm.cmp(&candidate.metrics.residual_headroom_ppm)),
+                        BatchObjective::ParetoFrontier => Ordering::Equal,
+                    };
+                    ordering.then_with(|| alternative_tiebreak(&candidate, known)) == Ordering::Less
+                });
+                if replace {
+                    *best = Some(candidate);
+                }
+                return;
+            }
+
+            for choice in &choices[index] {
+                current.push(choice.clone());
+                enumerate(
+                    index + 1,
+                    ordered_intents,
+                    observations,
+                    choices,
+                    current,
+                    best,
+                    objective,
+                );
+                current.pop();
+            }
+        }
+
+        let mut best = None;
+        enumerate(
+            0,
+            &ordered_intents,
+            observations,
+            &eligible_choices,
+            &mut Vec::new(),
+            &mut best,
+            objective,
+        );
+        best
+    }
+
+    #[test]
+    fn exact_search_matches_independent_cartesian_oracle_on_small_instances() {
+        for case in 0..24u64 {
+            let resources = vec![
+                resource(
+                    "provider-a",
+                    "node-a",
+                    2_000 + (case % 3) * 1_000,
+                    2_000 + (case % 2) * 1_000,
+                    1 + (case % 2),
+                    2 + (case % 7) as u32,
+                ),
+                resource(
+                    "provider-b",
+                    "node-b",
+                    2_000 + (case % 4) * 500,
+                    2_000 + (case % 3) * 500,
+                    1 + ((case / 2) % 2),
+                    3 + (case % 5) as u32,
+                ),
+                resource(
+                    "provider-c",
+                    "node-c",
+                    3_000,
+                    3_000,
+                    2,
+                    5 + (case % 4) as u32,
+                ),
+            ];
+            let intents = vec![
+                intent("workspace-a", demand(
+                    1_000 + (case % 2) * 500,
+                    1_000,
+                    1,
+                )),
+                intent("workspace-b", demand(
+                    1_000,
+                    1_000 + ((case / 2) % 2) * 500,
+                    1,
+                )),
+                intent("workspace-c", demand(
+                    1_000,
+                    1_000,
+                    if case % 5 == 0 { 2 } else { 1 },
+                )),
+            ];
+
+            for objective in [BatchObjective::LatencyFirst, BatchObjective::PackFirst] {
+                let oracle = brute_force_oracle(&intents, &resources, objective);
+                let actual = plan_batch(
+                    &intents,
+                    &resources,
+                    "policy-v1",
+                    NOW,
+                    objective,
+                )
+                .unwrap()
+                .selected;
+                assert_eq!(actual, oracle, "oracle mismatch in case {case} for {objective:?}");
+            }
+        }
+    }
+
     #[test]
     fn canonical_batch_preimage_is_order_invariant_and_binds_policy_objective_and_time() {
         let mut a = intent("workspace-a", demand(1_000, 1_000, 1));
