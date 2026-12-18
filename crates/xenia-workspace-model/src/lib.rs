@@ -156,8 +156,14 @@ pub struct PlanDecision {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlannerError {
     InvalidIntent(&'static str),
-    DuplicateObservation { provider_id: String, resource_id: String },
-    ParetoCandidateLimitExceeded { eligible: usize, limit: usize },
+    DuplicateObservation {
+        provider_id: String,
+        resource_id: String,
+    },
+    ParetoCandidateLimitExceeded {
+        eligible: usize,
+        limit: usize,
+    },
     InvalidPolicyVersion,
 }
 
@@ -295,13 +301,14 @@ pub fn canonical_plan_input_bytes(
     }
 
     let mut ordered = observations.to_vec();
-    ordered.sort_by(|a, b| {
-        (&a.provider_id, &a.resource_id).cmp(&(&b.provider_id, &b.resource_id))
-    });
+    ordered.sort_by(|a, b| (&a.provider_id, &a.resource_id).cmp(&(&b.provider_id, &b.resource_id)));
 
     let mut identities = BTreeSet::new();
     for observation in &ordered {
-        let identity = (observation.provider_id.clone(), observation.resource_id.clone());
+        let identity = (
+            observation.provider_id.clone(),
+            observation.resource_id.clone(),
+        );
         if !identities.insert(identity.clone()) {
             return Err(PlannerError::DuplicateObservation {
                 provider_id: identity.0,
@@ -344,7 +351,10 @@ pub fn plan(
 
     let mut identities = BTreeSet::new();
     for observation in observations {
-        let identity = (observation.provider_id.clone(), observation.resource_id.clone());
+        let identity = (
+            observation.provider_id.clone(),
+            observation.resource_id.clone(),
+        );
         if !identities.insert(identity.clone()) {
             return Err(PlannerError::DuplicateObservation {
                 provider_id: identity.0,
@@ -354,9 +364,8 @@ pub fn plan(
     }
 
     let mut ordered_observations = observations.to_vec();
-    ordered_observations.sort_by(|a, b| {
-        (&a.provider_id, &a.resource_id).cmp(&(&b.provider_id, &b.resource_id))
-    });
+    ordered_observations
+        .sort_by(|a, b| (&a.provider_id, &a.resource_id).cmp(&(&b.provider_id, &b.resource_id)));
 
     let mut eligible = Vec::new();
     let mut rejected = Vec::new();
@@ -395,11 +404,11 @@ pub fn plan(
         eligible
             .iter()
             .filter(|candidate| {
-                !eligible
-                    .iter()
-                    .any(|other| (other.provider_id != candidate.provider_id
+                !eligible.iter().any(|other| {
+                    (other.provider_id != candidate.provider_id
                         || other.resource_id != candidate.resource_id)
-                        && dominates(other, candidate))
+                        && dominates(other, candidate)
+                })
             })
             .map(|candidate| ResourceIdentity {
                 provider_id: candidate.provider_id.clone(),
@@ -434,13 +443,17 @@ fn validate_intent(intent: &WorkspaceIntent) -> Result<(), PlannerError> {
         return Err(PlannerError::InvalidIntent("tenant_id is required"));
     }
     if intent.max_observation_age_ms == 0 {
-        return Err(PlannerError::InvalidIntent("max_observation_age_ms must be positive"));
+        return Err(PlannerError::InvalidIntent(
+            "max_observation_age_ms must be positive",
+        ));
     }
     if intent.minimum_resources.cpu_millicores == 0 {
         return Err(PlannerError::InvalidIntent("minimum CPU must be positive"));
     }
     if intent.minimum_resources.memory_bytes == 0 {
-        return Err(PlannerError::InvalidIntent("minimum memory must be positive"));
+        return Err(PlannerError::InvalidIntent(
+            "minimum memory must be positive",
+        ));
     }
     Ok(())
 }
@@ -497,11 +510,18 @@ fn eligibility_reasons(
     if observation.health != NodeHealth::Ready {
         reasons.push(EligibilityReason::NotReady);
     }
-    if !observation.tenant_allowlist.iter().any(|tenant| tenant == &intent.tenant_id) {
+    if !observation
+        .tenant_allowlist
+        .iter()
+        .any(|tenant| tenant == &intent.tenant_id)
+    {
         reasons.push(EligibilityReason::TenantNotAllowed);
     }
     if !intent.allowed_regions.is_empty()
-        && !intent.allowed_regions.iter().any(|region| region == &observation.region)
+        && !intent
+            .allowed_regions
+            .iter()
+            .any(|region| region == &observation.region)
     {
         reasons.push(EligibilityReason::RegionNotAllowed);
     }
@@ -511,16 +531,26 @@ fn eligibility_reasons(
         }
     }
     for capability in &intent.required_capabilities {
-        if !observation.capabilities.iter().any(|available| available == capability) {
+        if !observation
+            .capabilities
+            .iter()
+            .any(|available| available == capability)
+        {
             reasons.push(EligibilityReason::MissingCapability);
         }
     }
 
-    let free_cpu = observation.capacity.cpu_millicores
+    let free_cpu = observation
+        .capacity
+        .cpu_millicores
         .saturating_sub(observation.reserved.cpu_millicores);
-    let free_memory = observation.capacity.memory_bytes
+    let free_memory = observation
+        .capacity
+        .memory_bytes
         .saturating_sub(observation.reserved.memory_bytes);
-    let free_gpu = observation.capacity.gpu_units
+    let free_gpu = observation
+        .capacity
+        .gpu_units
         .saturating_sub(observation.reserved.gpu_units);
 
     if free_cpu < intent.minimum_resources.cpu_millicores {
@@ -563,9 +593,11 @@ fn make_candidate(
     };
 
     let normalized_headroom_ppm =
-        ratio_ppm(remaining.cpu_millicores, observation.capacity.cpu_millicores)
-        + ratio_ppm(remaining.memory_bytes, observation.capacity.memory_bytes)
-        + ratio_ppm(remaining.gpu_units, observation.capacity.gpu_units);
+        ratio_ppm(
+            remaining.cpu_millicores,
+            observation.capacity.cpu_millicores,
+        ) + ratio_ppm(remaining.memory_bytes, observation.capacity.memory_bytes)
+            + ratio_ppm(remaining.gpu_units, observation.capacity.gpu_units);
 
     PlacementCandidate {
         provider_id: observation.provider_id.clone(),
@@ -645,21 +677,15 @@ fn dominates(a: &PlacementCandidate, b: &PlacementCandidate) -> bool {
     let no_worse = a.preferred_region_rank <= b.preferred_region_rank
         && a.preferred_provider_rank <= b.preferred_provider_rank
         && latency_key(a) <= latency_key(b)
-        && a.remaining_after_placement.cpu_millicores
-            >= b.remaining_after_placement.cpu_millicores
-        && a.remaining_after_placement.memory_bytes
-            >= b.remaining_after_placement.memory_bytes
-        && a.remaining_after_placement.gpu_units
-            >= b.remaining_after_placement.gpu_units;
+        && a.remaining_after_placement.cpu_millicores >= b.remaining_after_placement.cpu_millicores
+        && a.remaining_after_placement.memory_bytes >= b.remaining_after_placement.memory_bytes
+        && a.remaining_after_placement.gpu_units >= b.remaining_after_placement.gpu_units;
     let strictly_better = a.preferred_region_rank < b.preferred_region_rank
         || a.preferred_provider_rank < b.preferred_provider_rank
         || latency_key(a) < latency_key(b)
-        || a.remaining_after_placement.cpu_millicores
-            > b.remaining_after_placement.cpu_millicores
-        || a.remaining_after_placement.memory_bytes
-            > b.remaining_after_placement.memory_bytes
-        || a.remaining_after_placement.gpu_units
-            > b.remaining_after_placement.gpu_units;
+        || a.remaining_after_placement.cpu_millicores > b.remaining_after_placement.cpu_millicores
+        || a.remaining_after_placement.memory_bytes > b.remaining_after_placement.memory_bytes
+        || a.remaining_after_placement.gpu_units > b.remaining_after_placement.gpu_units;
 
     no_worse && strictly_better
 }
@@ -893,9 +919,7 @@ impl ReservationLedger {
     pub fn expire_held(&mut self, now_ms: u64) -> Vec<String> {
         let mut expired = Vec::new();
         for record in self.records.values_mut() {
-            if record.state == ReservationState::Held
-                && record.lease_expires_at_ms <= now_ms
-            {
+            if record.state == ReservationState::Held && record.lease_expires_at_ms <= now_ms {
                 record.state = ReservationState::Expired;
                 expired.push(record.request_id.clone());
             }
@@ -1013,10 +1037,7 @@ mod tests {
         }
     }
 
-    fn rejection_for(
-        decision: &PlanDecision,
-        resource_id: &str,
-    ) -> Vec<EligibilityReason> {
+    fn rejection_for(decision: &PlanDecision, resource_id: &str) -> Vec<EligibilityReason> {
         decision
             .rejected_candidates
             .iter()
@@ -1031,10 +1052,7 @@ mod tests {
         let observations = vec![observation("host-01", Some(12))];
         let decision = plan(&intent(), &observations, "placement-v0.1", NOW).unwrap();
         assert_eq!(decision.selected.as_ref().unwrap().resource_id, "host-01");
-        assert_eq!(
-            decision.intent_commitment,
-            "blake3:intent-01".to_string()
-        );
+        assert_eq!(decision.intent_commitment, "blake3:intent-01".to_string());
         assert_eq!(
             decision.observation_evidence,
             vec![ObservationEvidenceRef {
@@ -1068,7 +1086,9 @@ mod tests {
         let mut candidate = observation("host-01", Some(12));
         candidate.observed_at_ms = NOW + 1;
         let decision = plan(&intent(), &[candidate], "v1", NOW).unwrap();
-        assert!(rejection_for(&decision, "host-01").contains(&EligibilityReason::FutureObservation));
+        assert!(
+            rejection_for(&decision, "host-01").contains(&EligibilityReason::FutureObservation)
+        );
     }
 
     #[test]
@@ -1087,7 +1107,9 @@ mod tests {
         let mut candidate = observation("host-01", Some(12));
         candidate.capabilities.clear();
         let decision = plan(&intent(), &[candidate], "v1", NOW).unwrap();
-        assert!(rejection_for(&decision, "host-01").contains(&EligibilityReason::MissingCapability));
+        assert!(
+            rejection_for(&decision, "host-01").contains(&EligibilityReason::MissingCapability)
+        );
     }
 
     #[test]
@@ -1116,8 +1138,9 @@ mod tests {
     fn latency_budget_is_a_hard_gate_not_a_soft_score() {
         let candidate = observation("host-01", Some(41));
         let decision = plan(&intent(), &[candidate], "v1", NOW).unwrap();
-        assert!(rejection_for(&decision, "host-01")
-            .contains(&EligibilityReason::LatencyBudgetExceeded));
+        assert!(
+            rejection_for(&decision, "host-01").contains(&EligibilityReason::LatencyBudgetExceeded)
+        );
     }
 
     #[test]
@@ -1148,7 +1171,13 @@ mod tests {
             observation("host-02", Some(15)),
         ];
         let forward = plan(&intent(), &candidates, "v1", NOW).unwrap();
-        let reverse = plan(&intent(), &candidates.iter().cloned().rev().collect::<Vec<_>>(), "v1", NOW).unwrap();
+        let reverse = plan(
+            &intent(),
+            &candidates.iter().cloned().rev().collect::<Vec<_>>(),
+            "v1",
+            NOW,
+        )
+        .unwrap();
         assert_eq!(forward, reverse);
     }
 
@@ -1285,14 +1314,16 @@ mod tests {
     fn canonical_plan_input_bytes_can_be_computed_before_attaching_commitment() {
         let mut preimage_intent = intent();
         preimage_intent.intent_commitment.clear();
-        assert!(!canonical_plan_input_bytes(
-            &preimage_intent,
-            &[observation("host-01", Some(10))],
-            "policy-v1",
-            NOW
-        )
-        .unwrap()
-        .is_empty());
+        assert!(
+            !canonical_plan_input_bytes(
+                &preimage_intent,
+                &[observation("host-01", Some(10))],
+                "policy-v1",
+                NOW
+            )
+            .unwrap()
+            .is_empty()
+        );
 
         // Runtime planning still requires the externally computed commitment.
         assert_eq!(
@@ -1308,13 +1339,7 @@ mod tests {
             observation("host-01", Some(10)),
             observation("host-02", Some(15)),
         ];
-        let forward = canonical_plan_input_bytes(
-            &intent(),
-            &candidates,
-            "policy-v1",
-            NOW,
-        )
-        .unwrap();
+        let forward = canonical_plan_input_bytes(&intent(), &candidates, "policy-v1", NOW).unwrap();
         let reverse = canonical_plan_input_bytes(
             &intent(),
             &candidates.iter().cloned().rev().collect::<Vec<_>>(),
@@ -1331,7 +1356,8 @@ mod tests {
         let base = canonical_plan_input_bytes(&intent(), &candidates, "policy-v1", NOW).unwrap();
         let new_policy =
             canonical_plan_input_bytes(&intent(), &candidates, "policy-v2", NOW).unwrap();
-        let new_time = canonical_plan_input_bytes(&intent(), &candidates, "policy-v1", NOW + 1).unwrap();
+        let new_time =
+            canonical_plan_input_bytes(&intent(), &candidates, "policy-v1", NOW + 1).unwrap();
         assert_ne!(base, new_policy);
         assert_ne!(base, new_time);
     }
@@ -1363,7 +1389,10 @@ mod tests {
         );
 
         let mut reordered_preferences = same_sets.clone();
-        reordered_preferences.preferences.preferred_regions.reverse();
+        reordered_preferences
+            .preferences
+            .preferred_regions
+            .reverse();
         assert_ne!(
             canonical_workspace_intent_bytes(&same_sets),
             canonical_workspace_intent_bytes(&reordered_preferences)
@@ -1420,7 +1449,8 @@ mod tests {
 
     fn reservation_book(capacity: u64) -> ReservationLedger {
         let mut book = ReservationLedger::default();
-        book.define_capacity("provider-a", "resource-01", capacity).unwrap();
+        book.define_capacity("provider-a", "resource-01", capacity)
+            .unwrap();
         book
     }
 
@@ -1462,7 +1492,8 @@ mod tests {
             ReserveResult::Created
         );
         assert_eq!(
-            book.reserve("op-1", "provider-a", "resource-01", 2, 20, 200).unwrap(),
+            book.reserve("op-1", "provider-a", "resource-01", 2, 20, 200)
+                .unwrap(),
             ReserveResult::Existing(ReservationState::Held)
         );
         assert_eq!(book.used_units("provider-a", "resource-01"), 2);
@@ -1485,9 +1516,11 @@ mod tests {
     #[test]
     fn provider_resource_identity_separates_equal_resource_names() {
         let mut book = reservation_book(4);
-        book.define_capacity("provider-b", "resource-01", 4).unwrap();
+        book.define_capacity("provider-b", "resource-01", 4)
+            .unwrap();
         reserve(&mut book, "op-a", "resource-01", 4, 100).unwrap();
-        book.reserve("op-b", "provider-b", "resource-01", 4, 10, 100).unwrap();
+        book.reserve("op-b", "provider-b", "resource-01", 4, 10, 100)
+            .unwrap();
 
         assert_eq!(book.used_units("provider-a", "resource-01"), 4);
         assert_eq!(book.used_units("provider-b", "resource-01"), 4);
@@ -1511,7 +1544,10 @@ mod tests {
         book.begin_provider_dispatch("dispatched", 19).unwrap();
 
         assert_eq!(book.expire_held(20), vec!["held".to_string()]);
-        assert_eq!(book.record("dispatched").unwrap().state, ReservationState::Dispatching);
+        assert_eq!(
+            book.record("dispatched").unwrap().state,
+            ReservationState::Dispatching
+        );
         assert_eq!(book.used_units("provider-a", "resource-01"), 1);
     }
 
@@ -1523,7 +1559,10 @@ mod tests {
             book.begin_provider_dispatch("op-expired", 20),
             Err(ReservationError::LeaseExpired)
         );
-        assert_eq!(book.record("op-expired").unwrap().state, ReservationState::Expired);
+        assert_eq!(
+            book.record("op-expired").unwrap().state,
+            ReservationState::Expired
+        );
         assert_eq!(book.used_units("provider-a", "resource-01"), 0);
     }
 
@@ -1584,7 +1623,8 @@ mod tests {
                 "op-1",
                 ProviderOutcome::Committed,
                 "provider-outcome:committed-1"
-            ).unwrap(),
+            )
+            .unwrap(),
             ReservationState::Committed
         );
         assert_eq!(
@@ -1593,7 +1633,8 @@ mod tests {
                 "op-1",
                 ProviderOutcome::Committed,
                 "provider-outcome:committed-1"
-            ).unwrap(),
+            )
+            .unwrap(),
             ReservationState::Committed
         );
         assert_eq!(
@@ -1619,7 +1660,8 @@ mod tests {
             "op-1",
             ProviderOutcome::NotCommitted,
             "provider-outcome:not-committed-1",
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(book.used_units("provider-a", "resource-01"), 0);
         assert_eq!(
             reserve(&mut book, "op-2", "resource-01", 2, 30).unwrap(),
@@ -1637,7 +1679,8 @@ mod tests {
             "op-1",
             ProviderOutcome::Committed,
             "provider-outcome:committed",
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(
             reconcile(
                 &mut book,
@@ -1659,18 +1702,24 @@ mod tests {
             "op-1",
             ProviderOutcome::Committed,
             "provider-outcome:committed",
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(
             book.release_committed("op-1", ""),
             Err(ReservationError::MissingReleaseCommitment)
         );
-        book.release_committed("op-1", "provider-release:receipt-1").unwrap();
+        book.release_committed("op-1", "provider-release:receipt-1")
+            .unwrap();
         assert_eq!(
-            book.record("op-1").unwrap().release_observation_commitment.as_deref(),
+            book.record("op-1")
+                .unwrap()
+                .release_observation_commitment
+                .as_deref(),
             Some("provider-release:receipt-1")
         );
         // Exact release replay is idempotent; a different terminal receipt is not.
-        book.release_committed("op-1", "provider-release:receipt-1").unwrap();
+        book.release_committed("op-1", "provider-release:receipt-1")
+            .unwrap();
         assert_eq!(
             book.release_committed("op-1", "provider-release:conflicting"),
             Err(ReservationError::InvalidTransition)
@@ -1710,6 +1759,9 @@ mod tests {
 
         assert_eq!(created, 8);
         assert_eq!(rejected, 56);
-        assert_eq!(book.lock().unwrap().used_units("provider-a", "resource-01"), 8);
+        assert_eq!(
+            book.lock().unwrap().used_units("provider-a", "resource-01"),
+            8
+        );
     }
 }
