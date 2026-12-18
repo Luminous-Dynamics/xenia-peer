@@ -82,6 +82,7 @@ Do not persist raw keystrokes, clipboard text, media payloads, file bytes, secre
 This work complements existing infrastructure rather than replacing it:
 
 - Kafka documents at-most-once, at-least-once and exactly-once semantics while warning that guarantees depend on the producer/consumer and storage boundaries. Xenia must similarly name each evidence boundary rather than claim universal exactly-once behavior.
+- Temporal explicitly treats Activities as at-least-once and recommends idempotency because a worker can complete an external call and crash before reporting completion; the external service must enforce an idempotency key. Xenia adopts the same stable-owner-key principle where the effect owner supports durable dedupe, but keeps ambiguous outcomes UNKNOWN and blocks automatic replay when the OS/transport owner cannot prove idempotency or provide reconciliation.
 - RabbitMQ publisher confirms tell a publisher when the broker has accepted a message; consumer acknowledgements are a distinct processing boundary. Xenia should retain this distinction between TransportAccepted and PeerObserved.
 - NATS JetStream adds persistence and replay to Core NATS delivery. Xenia's operation journal is not a message broker; it carries operation identity and effect-stage evidence across Xenia's authorization/revocation lifecycle.
 - PostgreSQL WAL durability depends on write-ahead logging, fsync and synchronous_commit policy. Xenia must measure durable append/sync separately from in-memory admission latency and record the selected durability level.
@@ -89,6 +90,8 @@ This work complements existing infrastructure rather than replacing it:
 
 Primary references:
 - Kafka design and message-delivery semantics: https://kafka.apache.org/design/
+- Temporal Activity idempotency and worker-crash retry semantics: https://docs.temporal.io/develop/python/best-practices/error-handling
+- Temporal Activity execution and idempotency keys: https://docs.temporal.io/activity-definition
 - RabbitMQ publisher confirms and consumer acknowledgements: https://www.rabbitmq.com/docs/confirms
 - NATS JetStream: https://docs.nats.io/concepts/jetstream
 - PostgreSQL 18 WAL settings: https://www.postgresql.org/docs/18/runtime-config-wal.html
