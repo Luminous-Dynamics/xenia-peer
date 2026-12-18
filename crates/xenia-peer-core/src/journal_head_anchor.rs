@@ -809,6 +809,51 @@ mod tests {
     }
 
     #[test]
+    fn a3_attempt_capability_cannot_cross_identical_wal_writer_instances() {
+        let path_one = test_path();
+        let path_two = test_path();
+        let session = [0xB7; 32];
+        let operation_id = OperationId([0x71; 16]);
+        let context = context(session, 0x71);
+        let mut first = DurableOperationEvidenceJournal::open(&path_one, session, 31)
+            .unwrap_or_else(|error| panic!("first WAL open failed: {error:?}"));
+        let mut second = DurableOperationEvidenceJournal::open(&path_two, session, 31)
+            .unwrap_or_else(|error| panic!("second WAL open failed: {error:?}"));
+        let witness = MemoryJournalHeadWitness::default();
+        let (_, genesis) = verify_journal_head(&first, &witness).unwrap();
+
+        for journal in [&mut first, &mut second] {
+            journal.admit(operation_id, 1, context, 1, [0x72; 32]).unwrap();
+            journal.mark_attempted(operation_id, 2, [0x73; 32]).unwrap();
+        }
+
+        // The records are byte-for-byte deterministic and the prefix heads
+        // match, but their open-writer instance identities are distinct.
+        assert_eq!(first.head_candidate(), second.head_candidate());
+        assert_ne!(first.journal_instance_id(), second.journal_instance_id());
+
+        let capability = anchor_attempted_operation(
+            &mut first,
+            &witness,
+            genesis.generation,
+            operation_id,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            validate_attempted_operation(&second, &witness, &capability),
+            Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id: id })
+                if id == operation_id
+        ));
+        assert!(validate_attempted_operation(&first, &witness, &capability).is_ok());
+
+        drop(first);
+        drop(second);
+        remove_journal(&path_one);
+        remove_journal(&path_two);
+    }
+
+    #[test]
     fn a3_owner_is_invoked_only_with_a_live_witness_anchored_attempt() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
