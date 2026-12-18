@@ -951,6 +951,32 @@ impl DurableOperationEvidenceJournal {
         Ok(())
     }
 
+    /// Release a prepared dispatch-capability reservation only when no WAL
+    /// Attempted record was written and the exact operation is still Admitted.
+    ///
+    /// This is used after a pre-append validation error (for example clock
+    /// regression). A poisoned writer never releases the reservation: callers
+    /// must reopen and recover from the verified WAL instead.
+    pub(crate) fn release_unattempted_dispatch_capability(
+        &mut self,
+        operation_id: OperationId,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        let snapshot = self.ledger.snapshot(operation_id)?;
+        if snapshot.state != OperationState::Admitted {
+            return Err(DurableOperationJournalError::Operation(
+                OperationEvidenceError::InvalidTransition {
+                    from: snapshot.state,
+                    event: crate::operation_evidence::OperationEventKind::EffectAttempted,
+                },
+            ));
+        }
+        if !self.consumed_dispatch_capabilities.remove(&operation_id) {
+            return Err(DurableOperationJournalError::DispatchCapabilityConsumed);
+        }
+        Ok(())
+    }
+
     /// Mint a non-deserializable dispatch capability for one durably admitted
     /// operation. The operation must still be Admitted; Attempted/UNKNOWN or
     /// terminal operations cannot be turned back into dispatchable work.
