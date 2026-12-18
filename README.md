@@ -67,6 +67,7 @@ Single Cargo workspace. Core crates:
 | Crate | Kind | License | Purpose |
 |---|---|---|---|
 | [`xenia-peer-core`](crates/xenia-peer-core/) | library | **Apache-2.0 OR MIT** | Shared library: `Session`, `Transport` trait, `TcpTransport`, `RawFrame` / `RawInput`. Reusable by third-party clients. |
+| [`xenia-operation-wal-anchor`](crates/xenia-operation-wal-anchor/) | library | **AGPL-3.0-or-later** | Reuses the consent ledger's signed checkpoints and independent witness quorum to detect operation-WAL rollback without pulling AGPL code into the permissive core. |
 | [`xenia-peer`](crates/xenia-peer/) | binary (daemon) | **AGPL-3.0-or-later** | The machine sharing its screen. Listens for viewer connections, hosts the session, drives the consent UI (M2+). |
 | [`xenia-viewer`](crates/xenia-viewer/) | binary (CLI → GUI at M4) | **AGPL-3.0-or-later** | The machine watching. Connects to a daemon, decodes frames, renders. Today a CLI probe tool; egui GUI lands at M4. |
 | [`xenia-transport-ws`](crates/xenia-transport-ws/) | library | **Apache-2.0 OR MIT** | Binary-envelope WebSocket transport. |
