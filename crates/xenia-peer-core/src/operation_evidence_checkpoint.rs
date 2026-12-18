@@ -204,10 +204,10 @@ pub fn operation_wal_consistency_path(
 ) -> Result<Vec<[u8; 32]>, OperationJournalCheckpointError> {
     let new_size = u64::try_from(record_hashes.len())
         .map_err(|_| OperationJournalCheckpointError::InvalidConsistencyProof)?;
-    if old_size == 0 || old_size > new_size {
+    if old_size > new_size {
         return Err(OperationJournalCheckpointError::InvalidConsistencyProof);
     }
-    if old_size == new_size {
+    if old_size == 0 || old_size == new_size {
         return Ok(Vec::new());
     }
     let leaf_hashes = record_hashes.iter().map(operation_wal_merkle_leaf).collect::<Vec<_>>();
@@ -440,6 +440,32 @@ impl OperationJournalCheckpoint {
     }
 
     /// Stable fingerprint over every signed checkpoint field, including signature.
+    /// Verify a deployment-specific freshness policy independently of signature validity.
+    pub fn verify_freshness(
+        &self,
+        now_unix_secs: u64,
+        policy: OperationJournalCheckpointFreshnessPolicy,
+    ) -> Result<(), OperationJournalCheckpointError> {
+        self.verify(&self.host_public_key)?;
+        if self.timestamp_unix_secs > now_unix_secs.saturating_add(policy.max_future_skew_secs) {
+            return Err(OperationJournalCheckpointError::CheckpointFromFuture {
+                checkpoint: self.timestamp_unix_secs,
+                now: now_unix_secs,
+                maximum_skew: policy.max_future_skew_secs,
+            });
+        }
+        if let Some(maximum_age) = policy.max_age_secs {
+            let age = now_unix_secs.saturating_sub(self.timestamp_unix_secs);
+            if age > maximum_age {
+                return Err(OperationJournalCheckpointError::CheckpointTooOld {
+                    age,
+                    maximum_age,
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub fn fingerprint(&self) -> Result<[u8; 32], OperationJournalCheckpointError> {
         self.verify(&self.host_public_key)?;
         let mut bytes = operation_journal_checkpoint_message(
@@ -582,6 +608,24 @@ fn verify_operation_journal_checkpoint_extension(
     Ok(())
 }
 
+/// Freshness policy for a retained operation-WAL checkpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OperationJournalCheckpointFreshnessPolicy {
+    /// Maximum accepted checkpoint age, or None to disable the age limit.
+    pub max_age_secs: Option<u64>,
+    /// Maximum accepted positive clock skew.
+    pub max_future_skew_secs: u64,
+}
+
+impl Default for OperationJournalCheckpointFreshnessPolicy {
+    fn default() -> Self {
+        Self {
+            max_age_secs: None,
+            max_future_skew_secs: 300,
+        }
+    }
+}
+
 /// Independent witness signature over one exact checkpoint transition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperationJournalWitnessSignature {
@@ -681,6 +725,9 @@ impl OperationJournalWitnessBundle {
             });
         }
         let witness_public_key = witness_signing_key.verifying_key().to_bytes();
+        if witness_public_key == self.checkpoint.host_public_key {
+            return Err(OperationJournalCheckpointError::WitnessKeyEqualsHostKey);
+        }
         if self.witnesses.iter().any(|w| w.witness_public_key == witness_public_key) {
             return Err(OperationJournalCheckpointError::DuplicateWitness);
         }
@@ -745,6 +792,9 @@ impl OperationJournalWitnessBundle {
             if !seen.insert(witness.witness_public_key) {
                 return Err(OperationJournalCheckpointError::DuplicateWitness);
             }
+            if witness.witness_public_key == self.checkpoint.host_public_key {
+                return Err(OperationJournalCheckpointError::WitnessKeyEqualsHostKey);
+            }
             if !trusted.contains(&witness.witness_public_key) {
                 return Err(OperationJournalCheckpointError::UntrustedWitness);
             }
@@ -798,6 +848,27 @@ pub enum OperationJournalCheckpointError {
     /// The WAL writer was poisoned by a failed append/sync.
     #[error("cannot checkpoint a poisoned operation WAL writer")]
     PoisonedJournal,
+    /// A checkpoint timestamp is too far in the future.
+    #[error("operation WAL checkpoint timestamp {checkpoint} exceeds now {now} plus skew {maximum_skew}")]
+    CheckpointFromFuture {
+        /// Signed checkpoint timestamp.
+        checkpoint: u64,
+        /// Verifier time.
+        now: u64,
+        /// Maximum accepted future skew.
+        maximum_skew: u64,
+    },
+    /// A checkpoint exceeded the configured freshness age.
+    #[error("operation WAL checkpoint age {age} seconds exceeds maximum {maximum_age}")]
+    CheckpointTooOld {
+        /// Observed age.
+        age: u64,
+        /// Maximum accepted age.
+        maximum_age: u64,
+    },
+    /// A host key attempted to count as its own independent witness.
+    #[error("operation WAL host key cannot also be a witness key")]
+    WitnessKeyEqualsHostKey,
     /// The checkpoint's host key was malformed.
     #[error("operation WAL checkpoint host public key is malformed")]
     BadHostPublicKey,
