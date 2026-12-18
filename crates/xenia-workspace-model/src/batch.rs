@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     PlanDecision, PlannerError, ResourceIdentity, ResourceObservation, ResourceVector,
-    WorkspaceIntent, plan,
+    WorkspaceIntent, canonical_resource_observation_bytes, canonical_workspace_intent_bytes,
+    plan, validate_intent, write_string, write_u64,
 };
 
 pub const MAX_BATCH_WORKSPACES: usize = 6;
@@ -119,6 +120,92 @@ struct Search<'a> {
     search_nodes: usize,
     best: Option<BatchPlanAlternative>,
     frontier: Vec<BatchPlanAlternative>,
+}
+
+/// Canonical, domain-separated bytes for a complete batch planning input.
+///
+/// Intent commitments are excluded from their own preimages, allowing an
+/// external caller to compute them before runtime admission. Batch objective,
+/// policy version, planner time, ordered intent IDs and sorted observation
+/// identities are all bound. This creates bytes only; it does not hash/sign.
+pub fn canonical_batch_plan_input_bytes(
+    intents: &[WorkspaceIntent],
+    observations: &[ResourceObservation],
+    policy_version: &str,
+    now_ms: u64,
+    objective: BatchObjective,
+) -> Result<Vec<u8>, BatchPlannerError> {
+    if intents.is_empty() {
+        return Err(BatchPlannerError::EmptyBatch);
+    }
+    if intents.len() > MAX_BATCH_WORKSPACES {
+        return Err(BatchPlannerError::WorkspaceLimitExceeded {
+            count: intents.len(),
+            limit: MAX_BATCH_WORKSPACES,
+        });
+    }
+    if observations.len() > MAX_BATCH_RESOURCES {
+        return Err(BatchPlannerError::ResourceLimitExceeded {
+            count: observations.len(),
+            limit: MAX_BATCH_RESOURCES,
+        });
+    }
+    if policy_version.trim().is_empty() {
+        return Err(BatchPlannerError::InvalidPolicyVersion);
+    }
+
+    let mut ordered_intents = intents.to_vec();
+    ordered_intents.sort_by(|a, b| a.intent_id.cmp(&b.intent_id));
+    let mut intent_ids = BTreeSet::new();
+    for intent in &ordered_intents {
+        if !intent_ids.insert(intent.intent_id.clone()) {
+            return Err(BatchPlannerError::DuplicateIntentId(intent.intent_id.clone()));
+        }
+        validate_intent(intent).map_err(|error| BatchPlannerError::WorkspacePlannerError {
+            intent_id: intent.intent_id.clone(),
+            error,
+        })?;
+    }
+
+    let mut ordered_observations = observations.to_vec();
+    ordered_observations.sort_by(|a, b| {
+        (&a.provider_id, &a.resource_id).cmp(&(&b.provider_id, &b.resource_id))
+    });
+    let mut identities = BTreeSet::new();
+    for observation in &ordered_observations {
+        let identity = ResourceIdentity {
+            provider_id: observation.provider_id.clone(),
+            resource_id: observation.resource_id.clone(),
+        };
+        if !identities.insert(identity.clone()) {
+            return Err(BatchPlannerError::DuplicateResourceIdentity(identity));
+        }
+    }
+
+    let mut out = b"xenia.workspace.batch-plan-input\\0v1".to_vec();
+    write_string(&mut out, policy_version);
+    write_u64(&mut out, now_ms);
+    out.push(match objective {
+        BatchObjective::LatencyFirst => 0,
+        BatchObjective::PackFirst => 1,
+        BatchObjective::ParetoFrontier => 2,
+    });
+
+    write_u64(&mut out, ordered_intents.len() as u64);
+    for intent in &ordered_intents {
+        let bytes = canonical_workspace_intent_bytes(intent);
+        write_u64(&mut out, bytes.len() as u64);
+        out.extend_from_slice(&bytes);
+    }
+
+    write_u64(&mut out, ordered_observations.len() as u64);
+    for observation in &ordered_observations {
+        let bytes = canonical_resource_observation_bytes(observation);
+        write_u64(&mut out, bytes.len() as u64);
+        out.extend_from_slice(&bytes);
+    }
+
+    Ok(out)
 }
 
 pub fn plan_batch(
@@ -572,6 +659,90 @@ mod tests {
             memory_bytes: memory,
             gpu_units: gpu,
         }
+    }
+
+    #[test]
+    fn canonical_batch_preimage_is_order_invariant_and_binds_policy_objective_and_time() {
+        let mut a = intent("workspace-a", demand(1_000, 1_000, 1));
+        let mut b = intent("workspace-b", demand(1_000, 1_000, 1));
+        a.intent_commitment.clear();
+        b.intent_commitment.clear();
+        let intents = vec![b.clone(), a.clone()];
+        let observations = vec![
+            resource("provider-a", "node-2", 2_000, 2_000, 2, 5),
+            resource("provider-a", "node-1", 2_000, 2_000, 2, 4),
+        ];
+
+        let forward = canonical_batch_plan_input_bytes(
+            &intents,
+            &observations,
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        )
+        .unwrap();
+        let reverse = canonical_batch_plan_input_bytes(
+            &intents.iter().cloned().rev().collect::<Vec<_>>(),
+            &observations.iter().cloned().rev().collect::<Vec<_>>(),
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        )
+        .unwrap();
+        assert_eq!(forward, reverse);
+
+        let changed_policy = canonical_batch_plan_input_bytes(
+            &intents,
+            &observations,
+            "policy-v2",
+            NOW,
+            BatchObjective::LatencyFirst,
+        )
+        .unwrap();
+        let changed_objective = canonical_batch_plan_input_bytes(
+            &intents,
+            &observations,
+            "policy-v1",
+            NOW,
+            BatchObjective::PackFirst,
+        )
+        .unwrap();
+        let changed_time = canonical_batch_plan_input_bytes(
+            &intents,
+            &observations,
+            "policy-v1",
+            NOW + 1,
+            BatchObjective::LatencyFirst,
+        )
+        .unwrap();
+        assert_ne!(forward, changed_policy);
+        assert_ne!(forward, changed_objective);
+        assert_ne!(forward, changed_time);
+    }
+
+    #[test]
+    fn batch_preimage_can_be_built_before_commitments_but_execution_cannot() {
+        let mut request = intent("workspace-a", demand(1_000, 1_000, 1));
+        request.intent_commitment.clear();
+        let observations = vec![resource("provider-a", "node-1", 2_000, 2_000, 2, 4)];
+        assert!(canonical_batch_plan_input_bytes(
+            &[request.clone()],
+            &observations,
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        )
+        .is_ok());
+        assert!(matches!(
+            plan_batch(
+                &[request],
+                &observations,
+                "policy-v1",
+                NOW,
+                BatchObjective::LatencyFirst,
+            ),
+            Err(BatchPlannerError::WorkspacePlannerError { .. })
+        ));
     }
 
     #[test]
