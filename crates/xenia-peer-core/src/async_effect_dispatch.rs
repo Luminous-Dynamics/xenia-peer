@@ -490,6 +490,8 @@ pub enum DispatchGateError {
     },
     /// In-flight dispatches must resolve before reactivation.
     InFlightOutstanding,
+    /// Durable attempt/compensation state became uncertain; reopen from WAL.
+    GateFailedClosed,
     /// The recovered WAL projection is incomplete or internally inconsistent.
     InvalidRecoveryState,
     /// The WAL admission capability no longer matches a current Admitted record.
@@ -500,6 +502,7 @@ pub enum DispatchGateError {
 enum GatePhase {
     Active,
     Revoked,
+    FailedClosed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -553,8 +556,8 @@ pub enum DurableDispatchStartError {
     /// The local gate rejected dispatch after the Attempted record was durable.
     Gate(DispatchGateError),
     /// The gate rejected dispatch and the definitive not-committed record could
-    /// not be persisted. The journal must be treated as unhealthy and no new
-    /// protected effects may be admitted.
+    /// not be persisted. This gate instance is failed closed and cannot admit
+    /// new effects; reopen from the WAL and reconcile before continuing.
     NotCommittedPersistence {
         /// The local gate rejection.
         gate_error: DispatchGateError,
@@ -833,6 +836,9 @@ impl TransportDispatchGate {
         if request.session_fingerprint != inner.session_fingerprint {
             return Err(DispatchGateError::SessionMismatch);
         }
+        if inner.phase == GatePhase::FailedClosed {
+            return Err(DispatchGateError::GateFailedClosed);
+        }
         if inner.phase != GatePhase::Active {
             return Err(DispatchGateError::Revoked);
         }
@@ -937,9 +943,27 @@ impl TransportDispatchGate {
             )
             .map_err(DurableDispatchStartError::Journal)?;
         let operation_id = request.operation_id;
-        journal
-            .mark_attempted(operation_id, attempted_at_ticks, attempted_evidence_digest)
-            .map_err(DurableDispatchStartError::Journal)?;
+        if let Err(journal_error) = journal.mark_attempted(
+            operation_id,
+            attempted_at_ticks,
+            attempted_evidence_digest,
+        ) {
+            // If the writer is still healthy, append_command rejected before
+            // touching the file (e.g. clock regression/capacity). The effect
+            // was not invoked, so release the token reservation and let Drop
+            // cancel this Prepared permit; the caller may mint a fresh token.
+            // If the writer is poisoned, the append/sync outcome is uncertain:
+            // block this gate and require WAL reopen/recovery.
+            drop(permit);
+            if journal.is_poisoned()
+                || journal
+                    .release_unattempted_dispatch_capability(operation_id)
+                    .is_err()
+            {
+                self.fail_closed();
+            }
+            return Err(DurableDispatchStartError::Journal(journal_error));
+        }
 
         match self.begin_dispatch_inner(permit) {
             Ok(guard) => Ok(guard),
@@ -950,6 +974,11 @@ impl TransportDispatchGate {
             ) {
                 Ok(_) => Err(DurableDispatchStartError::Gate(gate_error)),
                 Err(journal_error) => {
+                    // Attempted is durable but NotCommitted is not. Even though
+                    // no transport future was invoked, the gate must not admit
+                    // another mutation until WAL reopen/recovery resolves the
+                    // ambiguous durable prefix.
+                    self.fail_closed();
                     Err(DurableDispatchStartError::NotCommittedPersistence {
                         gate_error,
                         journal_error,
@@ -980,6 +1009,9 @@ impl TransportDispatchGate {
         let mut inner = self.lock()?;
         if permit.request.session_fingerprint != inner.session_fingerprint {
             return Err(DispatchGateError::SessionMismatch);
+        }
+        if inner.phase == GatePhase::FailedClosed {
+            return Err(DispatchGateError::GateFailedClosed);
         }
         if inner.phase != GatePhase::Active {
             return Err(DispatchGateError::Revoked);
@@ -1023,6 +1055,9 @@ impl TransportDispatchGate {
         evidence_digest: [u8; 32],
     ) -> Result<DispatchRevocationReceipt, DispatchGateError> {
         let mut inner = self.lock()?;
+        if inner.phase == GatePhase::FailedClosed {
+            return Err(DispatchGateError::GateFailedClosed);
+        }
         if inner.phase != GatePhase::Active {
             return Err(DispatchGateError::Revoked);
         }
@@ -1128,6 +1163,9 @@ impl TransportDispatchGate {
         evidence_digest: [u8; 32],
     ) -> Result<DispatchReactivationReceipt, DispatchGateError> {
         let mut inner = self.lock()?;
+        if inner.phase == GatePhase::FailedClosed {
+            return Err(DispatchGateError::GateFailedClosed);
+        }
         if inner.phase != GatePhase::Revoked {
             return Err(DispatchGateError::NotRevoked);
         }
@@ -1180,6 +1218,12 @@ impl TransportDispatchGate {
             reconciled_operations: inner.reconciled_total,
         };
         Ok(snapshot)
+    }
+
+    fn fail_closed(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.phase = GatePhase::FailedClosed;
+        }
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, DispatchInner>, DispatchGateError> {
