@@ -1,0 +1,750 @@
+//! Bounded exact multi-workspace assignment over the single-workspace
+//! eligibility contract. This is a deterministic plan-only reference model;
+//! it does not reserve resources or call a provider.
+
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    NodeHealth, ObservationEvidenceRef, PlanDecision, PlannerError, PlacementCandidate,
+    ResourceIdentity, ResourceObservation, ResourceVector, WorkspaceIntent, plan,
+};
+
+pub const MAX_BATCH_WORKSPACES: usize = 6;
+pub const MAX_BATCH_RESOURCES: usize = 12;
+pub const MAX_BATCH_SEARCH_NODES: usize = 250_000;
+pub const MAX_BATCH_PARETO_ALTERNATIVES: usize = 128;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BatchObjective {
+    /// Minimize the sum of per-workspace estimated latency, then minimize the
+    /// number of active provider/resources, then maximize residual headroom.
+    LatencyFirst,
+    /// Minimize the number of active provider/resources, then aggregate
+    /// latency, then maximize residual headroom.
+    PackFirst,
+    /// Return all non-dominated complete assignments within the fixed bound.
+    /// Dimensions: latency (min), active resources (min), residual headroom (max).
+    ParetoFrontier,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchAssignment {
+    pub intent_id: String,
+    pub resource: ResourceIdentity,
+    pub estimated_latency_ms: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BatchMetrics {
+    /// Unknown latency contributes u32::MAX per workspace; unknown_count is
+    /// reported separately and can never look like a zero-latency candidate.
+    pub aggregate_latency_ms: u64,
+    pub unknown_latency_count: usize,
+    pub active_resource_count: usize,
+    /// Sum of normalized free CPU, memory and GPU fractions over active
+    /// resources. Greater values preserve more residual capacity.
+    pub residual_headroom_ppm: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchPlanAlternative {
+    /// Sorted by intent_id for deterministic comparison.
+    pub assignments: Vec<BatchAssignment>,
+    pub metrics: BatchMetrics,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BatchUnassignedReason {
+    NoIndividuallyEligibleResource,
+    BlockedByOtherIneligibleIntent,
+    AggregateCapacityConflict,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchUnassignedWorkspace {
+    pub intent_id: String,
+    pub reason: BatchUnassignedReason,
+    pub rejected_candidates: Vec<super::RejectedCandidate>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchPlacementDecision {
+    pub policy_version: String,
+    pub generated_at_ms: u64,
+    pub objective: BatchObjective,
+    /// Set for latency-first/pack-first. Pareto mode returns a frontier instead.
+    pub selected: Option<BatchPlanAlternative>,
+    pub pareto_frontier: Vec<BatchPlanAlternative>,
+    /// v0.1 is all-or-nothing: no partial assignment is returned as a plan.
+    pub unassigned: Vec<BatchUnassignedWorkspace>,
+    pub search_nodes: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BatchPlannerError {
+    EmptyBatch,
+    WorkspaceLimitExceeded { count: usize, limit: usize },
+    ResourceLimitExceeded { count: usize, limit: usize },
+    InvalidPolicyVersion,
+    DuplicateIntentId(String),
+    DuplicateResourceIdentity(ResourceIdentity),
+    SearchNodeLimitExceeded { visited: usize, limit: usize },
+    ParetoAlternativeLimitExceeded { count: usize, limit: usize },
+    WorkspacePlannerError { intent_id: String, error: PlannerError },
+}
+
+#[derive(Clone, Debug)]
+struct CandidateRef {
+    resource_index: usize,
+    resource: ResourceIdentity,
+    latency_ms: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+struct ResourceState {
+    identity: ResourceIdentity,
+    capacity: ResourceVector,
+    initial_free: ResourceVector,
+}
+
+#[derive(Clone, Debug)]
+struct Search<'a> {
+    intents: &'a [WorkspaceIntent],
+    candidate_lists: &'a [Vec<CandidateRef>],
+    resources: &'a [ResourceState],
+    remaining: Vec<ResourceVector>,
+    active_counts: Vec<usize>,
+    current: Vec<BatchAssignment>,
+    objective: BatchObjective,
+    search_nodes: usize,
+    best: Option<BatchPlanAlternative>,
+    frontier: Vec<BatchPlanAlternative>,
+}
+
+pub fn plan_batch(
+    intents: &[WorkspaceIntent],
+    observations: &[ResourceObservation],
+    policy_version: &str,
+    now_ms: u64,
+    objective: BatchObjective,
+) -> Result<BatchPlacementDecision, BatchPlannerError> {
+    if intents.is_empty() {
+        return Err(BatchPlannerError::EmptyBatch);
+    }
+    if intents.len() > MAX_BATCH_WORKSPACES {
+        return Err(BatchPlannerError::WorkspaceLimitExceeded {
+            count: intents.len(),
+            limit: MAX_BATCH_WORKSPACES,
+        });
+    }
+    if observations.len() > MAX_BATCH_RESOURCES {
+        return Err(BatchPlannerError::ResourceLimitExceeded {
+            count: observations.len(),
+            limit: MAX_BATCH_RESOURCES,
+        });
+    }
+    if policy_version.trim().is_empty() {
+        return Err(BatchPlannerError::InvalidPolicyVersion);
+    }
+
+    let mut ordered_intents = intents.to_vec();
+    ordered_intents.sort_by(|a, b| a.intent_id.cmp(&b.intent_id));
+    let mut intent_ids = BTreeSet::new();
+    for intent in &ordered_intents {
+        if !intent_ids.insert(intent.intent_id.clone()) {
+            return Err(BatchPlannerError::DuplicateIntentId(intent.intent_id.clone()));
+        }
+    }
+
+    let mut ordered_observations = observations.to_vec();
+    ordered_observations.sort_by(|a, b| {
+        (&a.provider_id, &a.resource_id).cmp(&(&b.provider_id, &b.resource_id))
+    });
+    let mut resource_indices = BTreeMap::new();
+    let mut resources = Vec::with_capacity(ordered_observations.len());
+    for observation in &ordered_observations {
+        let identity = ResourceIdentity {
+            provider_id: observation.provider_id.clone(),
+            resource_id: observation.resource_id.clone(),
+        };
+        if resource_indices.contains_key(&identity) {
+            return Err(BatchPlannerError::DuplicateResourceIdentity(identity));
+        }
+        let index = resources.len();
+        resource_indices.insert(identity.clone(), index);
+        resources.push(ResourceState {
+            identity,
+            capacity: observation.capacity,
+            initial_free: ResourceVector {
+                cpu_millicores: observation
+                    .capacity
+                    .cpu_millicores
+                    .saturating_sub(observation.reserved.cpu_millicores),
+                memory_bytes: observation
+                    .capacity
+                    .memory_bytes
+                    .saturating_sub(observation.reserved.memory_bytes),
+                gpu_units: observation
+                    .capacity
+                    .gpu_units
+                    .saturating_sub(observation.reserved.gpu_units),
+            },
+        });
+    }
+
+    let mut candidate_lists = Vec::with_capacity(ordered_intents.len());
+    let mut individual_plans: Vec<PlanDecision> = Vec::with_capacity(ordered_intents.len());
+    for intent in &ordered_intents {
+        let individual = plan(intent, &ordered_observations, policy_version, now_ms).map_err(
+            |error| BatchPlannerError::WorkspacePlannerError {
+                intent_id: intent.intent_id.clone(),
+                error,
+            },
+        )?;
+        let mut candidates = individual
+            .ranked_candidates
+            .iter()
+            .map(|candidate| {
+                let resource = ResourceIdentity {
+                    provider_id: candidate.provider_id.clone(),
+                    resource_id: candidate.resource_id.clone(),
+                };
+                let resource_index = *resource_indices
+                    .get(&resource)
+                    .expect("planner candidate must refer to a supplied observation");
+                CandidateRef {
+                    resource_index,
+                    resource,
+                    latency_ms: candidate.estimated_latency_ms,
+                }
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by(|a, b| a.resource.cmp(&b.resource));
+        candidate_lists.push(candidates);
+        individual_plans.push(individual);
+    }
+
+    if candidate_lists.iter().any(Vec::is_empty) {
+        let has_ineligible = candidate_lists.iter().any(Vec::is_empty);
+        let unassigned = ordered_intents
+            .iter()
+            .zip(individual_plans.iter())
+            .map(|(intent, individual)| {
+                let reason = if individual.ranked_candidates.is_empty() {
+                    BatchUnassignedReason::NoIndividuallyEligibleResource
+                } else if has_ineligible {
+                    BatchUnassignedReason::BlockedByOtherIneligibleIntent
+                } else {
+                    BatchUnassignedReason::AggregateCapacityConflict
+                };
+                BatchUnassignedWorkspace {
+                    intent_id: intent.intent_id.clone(),
+                    reason,
+                    rejected_candidates: individual.rejected_candidates.clone(),
+                }
+            })
+            .collect();
+
+        return Ok(BatchPlacementDecision {
+            policy_version: policy_version.to_owned(),
+            generated_at_ms: now_ms,
+            objective,
+            selected: None,
+            pareto_frontier: Vec::new(),
+            unassigned,
+            search_nodes: 0,
+        });
+    }
+
+    let initial_remaining = resources.iter().map(|resource| resource.initial_free).collect();
+    let mut search = Search {
+        intents: &ordered_intents,
+        candidate_lists: &candidate_lists,
+        resources: &resources,
+        remaining: initial_remaining,
+        active_counts: vec![0; resources.len()],
+        current: Vec::with_capacity(ordered_intents.len()),
+        objective,
+        search_nodes: 0,
+        best: None,
+        frontier: Vec::new(),
+    };
+    search.visit(0)?;
+
+    let selected = match objective {
+        BatchObjective::LatencyFirst | BatchObjective::PackFirst => search.best,
+        BatchObjective::ParetoFrontier => None,
+    };
+    let mut pareto_frontier = search.frontier;
+    pareto_frontier.sort_by(alternative_tiebreak);
+    let unassigned = if selected.is_none() && pareto_frontier.is_empty() {
+        ordered_intents
+            .iter()
+            .map(|intent| BatchUnassignedWorkspace {
+                intent_id: intent.intent_id.clone(),
+                reason: BatchUnassignedReason::AggregateCapacityConflict,
+                rejected_candidates: Vec::new(),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    Ok(BatchPlacementDecision {
+        policy_version: policy_version.to_owned(),
+        generated_at_ms: now_ms,
+        objective,
+        selected,
+        pareto_frontier,
+        unassigned,
+        search_nodes: search.search_nodes,
+    })
+}
+
+impl Search<'_> {
+    fn visit(&mut self, workspace_index: usize) -> Result<(), BatchPlannerError> {
+        if workspace_index == self.intents.len() {
+            let alternative = self.make_alternative();
+            match self.objective {
+                BatchObjective::LatencyFirst | BatchObjective::PackFirst => {
+                    let replace = self
+                        .best
+                        .as_ref()
+                        .is_none_or(|best| compare_alternatives(&alternative, best, self.objective) == Ordering::Less);
+                    if replace {
+                        self.best = Some(alternative);
+                    }
+                }
+                BatchObjective::ParetoFrontier => self.insert_frontier(alternative)?,
+            }
+            return Ok(());
+        }
+
+        // Copy candidate values before recursion so the search can mutably
+        // update its residual capacities without aliasing candidate storage.
+        let candidates = self.candidate_lists[workspace_index].clone();
+        let intent_id = self.intents[workspace_index].intent_id.clone();
+        let demand = self.intents[workspace_index].minimum_resources;
+
+        for candidate in candidates {
+            self.search_nodes += 1;
+            if self.search_nodes > MAX_BATCH_SEARCH_NODES {
+                return Err(BatchPlannerError::SearchNodeLimitExceeded {
+                    visited: self.search_nodes,
+                    limit: MAX_BATCH_SEARCH_NODES,
+                });
+            }
+
+            let index = candidate.resource_index;
+            let before = self.remaining[index];
+            if !fits(demand, before) {
+                continue;
+            }
+
+            self.remaining[index] = subtract(before, demand);
+            self.active_counts[index] += 1;
+            self.current.push(BatchAssignment {
+                intent_id: intent_id.clone(),
+                resource: candidate.resource,
+                estimated_latency_ms: candidate.latency_ms,
+            });
+
+            self.visit(workspace_index + 1)?;
+
+            self.current.pop();
+            self.active_counts[index] -= 1;
+            self.remaining[index] = before;
+        }
+
+        Ok(())
+    }
+
+    fn make_alternative(&self) -> BatchPlanAlternative {
+        let mut aggregate_latency_ms = 0u64;
+        let mut unknown_latency_count = 0usize;
+        for assignment in &self.current {
+            match assignment.estimated_latency_ms {
+                Some(latency) => {
+                    aggregate_latency_ms =
+                        aggregate_latency_ms.saturating_add(u64::from(latency));
+                }
+                None => {
+                    unknown_latency_count += 1;
+                    aggregate_latency_ms =
+                        aggregate_latency_ms.saturating_add(u64::from(u32::MAX));
+                }
+            }
+        }
+
+        let mut active_resource_count = 0usize;
+        let mut residual_headroom_ppm = 0u64;
+        for (index, count) in self.active_counts.iter().enumerate() {
+            if *count == 0 {
+                continue;
+            }
+            active_resource_count += 1;
+            let remaining = self.remaining[index];
+            let capacity = self.resources[index].capacity;
+            residual_headroom_ppm = residual_headroom_ppm
+                .saturating_add(ratio(remaining.cpu_millicores, capacity.cpu_millicores))
+                .saturating_add(ratio(remaining.memory_bytes, capacity.memory_bytes))
+                .saturating_add(ratio(remaining.gpu_units, capacity.gpu_units));
+        }
+
+        BatchPlanAlternative {
+            assignments: self.current.clone(),
+            metrics: BatchMetrics {
+                aggregate_latency_ms,
+                unknown_latency_count,
+                active_resource_count,
+                residual_headroom_ppm,
+            },
+        }
+    }
+
+    fn insert_frontier(
+        &mut self,
+        candidate: BatchPlanAlternative,
+    ) -> Result<(), BatchPlannerError> {
+        if self
+            .frontier
+            .iter()
+            .any(|existing| dominates_metrics(existing.metrics, candidate.metrics))
+        {
+            return Ok(());
+        }
+        self.frontier
+            .retain(|existing| !dominates_metrics(candidate.metrics, existing.metrics));
+        self.frontier.push(candidate);
+        if self.frontier.len() > MAX_BATCH_PARETO_ALTERNATIVES {
+            return Err(BatchPlannerError::ParetoAlternativeLimitExceeded {
+                count: self.frontier.len(),
+                limit: MAX_BATCH_PARETO_ALTERNATIVES,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn fits(demand: ResourceVector, remaining: ResourceVector) -> bool {
+    demand.cpu_millicores <= remaining.cpu_millicores
+        && demand.memory_bytes <= remaining.memory_bytes
+        && demand.gpu_units <= remaining.gpu_units
+}
+
+fn subtract(remaining: ResourceVector, demand: ResourceVector) -> ResourceVector {
+    ResourceVector {
+        cpu_millicores: remaining.cpu_millicores - demand.cpu_millicores,
+        memory_bytes: remaining.memory_bytes - demand.memory_bytes,
+        gpu_units: remaining.gpu_units - demand.gpu_units,
+    }
+}
+
+fn ratio(remaining: u64, capacity: u64) -> u64 {
+    if capacity == 0 {
+        0
+    } else {
+        ((remaining as u128 * 1_000_000) / capacity as u128) as u64
+    }
+}
+
+fn compare_alternatives(
+    a: &BatchPlanAlternative,
+    b: &BatchPlanAlternative,
+    objective: BatchObjective,
+) -> Ordering {
+    let metric_order = match objective {
+        BatchObjective::LatencyFirst => a
+            .metrics
+            .aggregate_latency_ms
+            .cmp(&b.metrics.aggregate_latency_ms)
+            .then_with(|| a.metrics.unknown_latency_count.cmp(&b.metrics.unknown_latency_count))
+            .then_with(|| a.metrics.active_resource_count.cmp(&b.metrics.active_resource_count))
+            .then_with(|| b.metrics.residual_headroom_ppm.cmp(&a.metrics.residual_headroom_ppm)),
+        BatchObjective::PackFirst => a
+            .metrics
+            .active_resource_count
+            .cmp(&b.metrics.active_resource_count)
+            .then_with(|| a.metrics.aggregate_latency_ms.cmp(&b.metrics.aggregate_latency_ms))
+            .then_with(|| a.metrics.unknown_latency_count.cmp(&b.metrics.unknown_latency_count))
+            .then_with(|| b.metrics.residual_headroom_ppm.cmp(&a.metrics.residual_headroom_ppm)),
+        BatchObjective::ParetoFrontier => Ordering::Equal,
+    };
+    metric_order.then_with(|| alternative_tiebreak(a, b))
+}
+
+fn dominates_metrics(a: BatchMetrics, b: BatchMetrics) -> bool {
+    let no_worse = a.aggregate_latency_ms <= b.aggregate_latency_ms
+        && a.unknown_latency_count <= b.unknown_latency_count
+        && a.active_resource_count <= b.active_resource_count
+        && a.residual_headroom_ppm >= b.residual_headroom_ppm;
+    let strictly_better = a.aggregate_latency_ms < b.aggregate_latency_ms
+        || a.unknown_latency_count < b.unknown_latency_count
+        || a.active_resource_count < b.active_resource_count
+        || a.residual_headroom_ppm > b.residual_headroom_ppm;
+    no_worse && strictly_better
+}
+
+fn alternative_tiebreak(
+    a: &BatchPlanAlternative,
+    b: &BatchPlanAlternative,
+) -> Ordering {
+    a.assignments
+        .iter()
+        .map(|assignment| (
+            &assignment.intent_id,
+            &assignment.resource.provider_id,
+            &assignment.resource.resource_id,
+        ))
+        .cmp(
+            b.assignments
+                .iter()
+                .map(|assignment| (
+                    &assignment.intent_id,
+                    &assignment.resource.provider_id,
+                    &assignment.resource.resource_id,
+                )),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Objective, PlacementPreferences};
+
+    const NOW: u64 = 10_000;
+
+    fn intent(id: &str, demand: ResourceVector) -> WorkspaceIntent {
+        WorkspaceIntent {
+            intent_id: id.to_owned(),
+            intent_commitment: format!("fixture:intent:{id}"),
+            tenant_id: "tenant-a".into(),
+            allowed_regions: vec!["eu-west".into()],
+            required_security_domain: Some("confidential".into()),
+            required_capabilities: vec!["gpu.vulkan".into()],
+            minimum_resources: demand,
+            max_observation_age_ms: 5_000,
+            max_estimated_latency_ms: Some(200),
+            preferences: PlacementPreferences {
+                objective: Objective::LatencyFirst,
+                preferred_regions: vec!["eu-west".into()],
+                preferred_providers: vec!["provider-a".into()],
+            },
+        }
+    }
+
+    fn resource(
+        provider: &str,
+        id: &str,
+        cpu: u64,
+        memory: u64,
+        gpu: u64,
+        latency: u32,
+    ) -> ResourceObservation {
+        ResourceObservation {
+            provider_id: provider.into(),
+            resource_id: id.into(),
+            tenant_allowlist: vec!["tenant-a".into()],
+            region: "eu-west".into(),
+            security_domain: "confidential".into(),
+            capabilities: vec!["gpu.vulkan".into()],
+            health: NodeHealth::Ready,
+            observed_at_ms: NOW - 100,
+            max_age_ms: 2_000,
+            source: format!("provider://{provider}"),
+            observation_commitment: format!("fixture:observation:{provider}:{id}"),
+            estimated_latency_ms: Some(latency),
+            capacity: ResourceVector {
+                cpu_millicores: cpu,
+                memory_bytes: memory,
+                gpu_units: gpu,
+            },
+            reserved: ResourceVector::default(),
+        }
+    }
+
+    fn demand(cpu: u64, memory: u64, gpu: u64) -> ResourceVector {
+        ResourceVector {
+            cpu_millicores: cpu,
+            memory_bytes: memory,
+            gpu_units: gpu,
+        }
+    }
+
+    #[test]
+    fn individually_feasible_workspaces_do_not_oversubscribe_shared_capacity() {
+        let resources = vec![resource("provider-a", "node-1", 3_000, 3_000, 2, 5)];
+        let intents = vec![
+            intent("workspace-a", demand(2_000, 2_000, 1)),
+            intent("workspace-b", demand(2_000, 2_000, 1)),
+        ];
+        let decision = plan_batch(
+            &intents,
+            &resources,
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        ).unwrap();
+
+        assert!(decision.selected.is_none());
+        assert!(decision.pareto_frontier.is_empty());
+        assert_eq!(decision.unassigned.len(), 2);
+        assert!(decision.unassigned.iter().all(|workspace| {
+            workspace.reason == BatchUnassignedReason::AggregateCapacityConflict
+        }));
+    }
+
+    #[test]
+    fn latency_first_optimizes_globally_instead_of_greedily_picking_the_same_node() {
+        let resources = vec![
+            resource("provider-a", "node-1", 1_000, 1_000, 1, 1),
+            resource("provider-a", "node-2", 1_000, 1_000, 1, 3),
+        ];
+        let intents = vec![
+            intent("workspace-a", demand(1_000, 1_000, 1)),
+            intent("workspace-b", demand(1_000, 1_000, 1)),
+        ];
+        let decision = plan_batch(
+            &intents,
+            &resources,
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        ).unwrap();
+
+        let selected = decision.selected.unwrap();
+        assert_eq!(selected.metrics.aggregate_latency_ms, 4);
+        assert_eq!(
+            selected.assignments.iter().map(|a| a.resource.resource_id.as_str()).collect::<Vec<_>>(),
+            vec!["node-1", "node-2"]
+        );
+    }
+
+    #[test]
+    fn pack_first_uses_one_resource_when_aggregate_capacity_allows() {
+        let resources = vec![
+            resource("provider-a", "shared", 2_000, 2_000, 2, 5),
+            resource("provider-a", "spare", 2_000, 2_000, 2, 1),
+        ];
+        let intents = vec![
+            intent("workspace-a", demand(1_000, 1_000, 1)),
+            intent("workspace-b", demand(1_000, 1_000, 1)),
+        ];
+        let decision = plan_batch(
+            &intents,
+            &resources,
+            "policy-v1",
+            NOW,
+            BatchObjective::PackFirst,
+        ).unwrap();
+
+        let selected = decision.selected.unwrap();
+        assert_eq!(selected.metrics.active_resource_count, 1);
+        assert!(selected.assignments.iter().all(|a| a.resource.resource_id == "shared"));
+    }
+
+    #[test]
+    fn pareto_frontier_preserves_latency_vs_consolidation_tradeoff() {
+        let resources = vec![
+            resource("provider-a", "slow-shared", 2_000, 2_000, 2, 20),
+            resource("provider-a", "fast-a", 1_000, 1_000, 1, 2),
+            resource("provider-a", "fast-b", 1_000, 1_000, 1, 2),
+        ];
+        let intents = vec![
+            intent("workspace-a", demand(1_000, 1_000, 1)),
+            intent("workspace-b", demand(1_000, 1_000, 1)),
+        ];
+        let decision = plan_batch(
+            &intents,
+            &resources,
+            "policy-v1",
+            NOW,
+            BatchObjective::ParetoFrontier,
+        ).unwrap();
+
+        assert!(decision.selected.is_none());
+        assert!(decision.pareto_frontier.iter().any(|alt| {
+            alt.metrics.active_resource_count == 1
+                && alt.metrics.aggregate_latency_ms == 40
+        }));
+        assert!(decision.pareto_frontier.iter().any(|alt| {
+            alt.metrics.active_resource_count == 2
+                && alt.metrics.aggregate_latency_ms == 4
+        }));
+    }
+
+    #[test]
+    fn batch_result_is_invariant_to_intent_and_observation_order() {
+        let resources = vec![
+            resource("provider-a", "node-1", 2_000, 2_000, 2, 4),
+            resource("provider-a", "node-2", 2_000, 2_000, 2, 5),
+        ];
+        let intents = vec![
+            intent("workspace-z", demand(1_000, 1_000, 1)),
+            intent("workspace-a", demand(1_000, 1_000, 1)),
+        ];
+        let forward = plan_batch(
+            &intents,
+            &resources,
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        ).unwrap();
+        let reverse = plan_batch(
+            &intents.iter().cloned().rev().collect::<Vec<_>>(),
+            &resources.iter().cloned().rev().collect::<Vec<_>>(),
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        ).unwrap();
+        assert_eq!(forward, reverse);
+    }
+
+    #[test]
+    fn duplicate_intent_and_resource_ids_fail_closed() {
+        let resources = vec![resource("provider-a", "node-1", 2_000, 2_000, 2, 4)];
+        let duplicate_intents = vec![
+            intent("workspace-a", demand(1_000, 1_000, 1)),
+            intent("workspace-a", demand(1_000, 1_000, 1)),
+        ];
+        assert_eq!(
+            plan_batch(
+                &duplicate_intents,
+                &resources,
+                "policy-v1",
+                NOW,
+                BatchObjective::LatencyFirst
+            ),
+            Err(BatchPlannerError::DuplicateIntentId("workspace-a".into()))
+        );
+
+        assert!(matches!(
+            plan_batch(
+                &[intent("workspace-a", demand(1_000, 1_000, 1))],
+                &[resources[0].clone(), resources[0].clone()],
+                "policy-v1",
+                NOW,
+                BatchObjective::LatencyFirst
+            ),
+            Err(BatchPlannerError::DuplicateResourceIdentity(_))
+        ));
+    }
+
+    #[test]
+    fn batch_bounds_fail_closed() {
+        let resources = (0..=MAX_BATCH_RESOURCES)
+            .map(|index| resource("provider-a", &format!("node-{index}"), 10_000, 10_000, 10, 1))
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            plan_batch(
+                &[intent("workspace-a", demand(1_000, 1_000, 1))],
+                &resources,
+                "policy-v1",
+                NOW,
+                BatchObjective::LatencyFirst
+            ),
+            Err(BatchPlannerError::ResourceLimitExceeded { .. })
+        ));
+    }
+}
