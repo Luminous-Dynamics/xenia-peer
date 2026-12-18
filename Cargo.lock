@@ -9791,6 +9791,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "xenia-handshake",
+ "xenia-ledger",
  "xenia-wire",
 ]
 
