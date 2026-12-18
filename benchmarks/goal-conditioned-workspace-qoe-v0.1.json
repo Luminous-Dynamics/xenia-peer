@@ -1,0 +1,691 @@
+{
+  "schema": "xenia-goal-conditioned-workspace-qoe/v0.1",
+  "workstream": "XENIA-WORKSPACE-QOE-001",
+  "issue": 575,
+  "status": "preregistered_unmeasured",
+  "claim_ceiling": "Specification and synthetic decision corpus only; no placement runtime, measured results, production integration or SOTA claim.",
+  "profiles": [
+    {
+      "id": "editing",
+      "label": "Interactive editing/coding",
+      "declared_class": "editing",
+      "quality_vector": [
+        "input_to_photon",
+        "time_to_correct_feedback",
+        "critical_region_version_lag",
+        "text_legibility",
+        "control_correctness"
+      ],
+      "notes": "Synthetic editor with non-content caret/document-version markers only."
+    },
+    {
+      "id": "admin",
+      "label": "General desktop administration",
+      "declared_class": "desktop_admin",
+      "quality_vector": [
+        "time_to_correct_feedback",
+        "input_to_photon",
+        "control_correctness",
+        "recovery_time"
+      ],
+      "notes": "Synthetic UI state transitions; no real admin console or secrets."
+    },
+    {
+      "id": "graphics",
+      "label": "High-motion interactive graphics",
+      "declared_class": "high_motion_graphics",
+      "quality_vector": [
+        "input_to_photon",
+        "frame_aoi",
+        "frame_pacing",
+        "visual_quality",
+        "recovery_time"
+      ],
+      "notes": "Synthetic motion workload; codec/reference-frame correctness remains a hard gate."
+    },
+    {
+      "id": "audio",
+      "label": "Audio collaboration",
+      "declared_class": "audio_collaboration",
+      "quality_vector": [
+        "audio_playout_delay",
+        "late_packet_rate",
+        "underrun_rate",
+        "input_to_photon",
+        "control_correctness"
+      ],
+      "notes": "Synthetic audio and interaction workload; no speech/content interpretation."
+    },
+    {
+      "id": "gpu",
+      "label": "Remote GPU workstation",
+      "declared_class": "remote_gpu_workstation",
+      "quality_vector": [
+        "input_to_photon",
+        "time_to_correct_feedback",
+        "gpu_headroom",
+        "visual_quality",
+        "network_headroom"
+      ],
+      "notes": "Synthetic GPU capability and remote workflow; candidate-local GPU benchmarks do not replace path measurements."
+    },
+    {
+      "id": "bulk",
+      "label": "Bulk transfer with interactive control",
+      "declared_class": "interactive_bulk",
+      "quality_vector": [
+        "control_p99",
+        "audio_underruns",
+        "bulk_goodput",
+        "completion_time",
+        "queue_age"
+      ],
+      "notes": "Large transfer runs concurrently with bounded control/audio state."
+    }
+  ],
+  "policy_comparators": [
+    "resource_only_single_workspace",
+    "resource_only_batch",
+    "hard_slo_filtered",
+    "pareto_goal_conditioned",
+    "offline_realized_outcome_oracle_simulation_only"
+  ],
+  "decision_contract": {
+    "dispositions": [
+      "ELIGIBLE",
+      "REJECTED",
+      "INDETERMINATE"
+    ],
+    "evidence_required": [
+      "profile_version",
+      "provider_resource_identity",
+      "inventory_generation",
+      "client_host_class",
+      "hardware_codec_driver",
+      "xenia_build_sha",
+      "network_path_direction",
+      "workload_resolution_fps_quality",
+      "raw_trace_digest",
+      "sample_count",
+      "instrument_calibration",
+      "clock_domain_qualification",
+      "observation_time",
+      "freshness_bound"
+    ],
+    "rules": [
+      "hard_security_and_tenant_constraints_first",
+      "quality_slo_requires_matching_qualified_observation",
+      "unknown_or_stale_measurement_never_counts_as_slo_pass",
+      "candidate_set_coverage_reported",
+      "no_opaque_weighted_qoe_score",
+      "placement_prediction_never_equals_realized_goif_outcome",
+      "effect_assurance_clock_separate_from_visible_feedback"
+    ]
+  },
+  "metric_families": {
+    "correctness": [
+      "false_feasible",
+      "false_infeasible",
+      "hard_constraint_violations",
+      "target_state_success",
+      "wrong_missed_duplicate_reordered_transitions",
+      "false_finished_feedback"
+    ],
+    "interaction": [
+      "input_to_photon_p50_p95_p99_max",
+      "time_to_first_correct_feedback_p50_p95_p99_max",
+      "time_to_correct_feedback_p50_p95_p99_max",
+      "frame_aoi_distribution",
+      "version_aoi_distribution",
+      "worst_critical_region_lag",
+      "audio_playout_delay",
+      "audio_late_rate",
+      "audio_underrun_rate",
+      "matched_visual_quality",
+      "text_ui_legibility"
+    ],
+    "placement": [
+      "slo_feasible_rate",
+      "indeterminate_coverage",
+      "placement_regret_against_bounded_oracle",
+      "cpu_memory_gpu_vram_utilization",
+      "fragmentation",
+      "network_headroom",
+      "failure_domain_concentration",
+      "candidate_set_coverage"
+    ],
+    "cost": [
+      "cpu_gpu_rss_allocations",
+      "energy_per_correct_task",
+      "bytes_per_correct_task",
+      "bulk_goodput",
+      "completion_time"
+    ]
+  },
+  "scenario_count": 45,
+  "scenarios": [
+    {
+      "id": "GWP-001",
+      "profile": "editing",
+      "kind": "matched_pair",
+      "description": "A resource-fit candidate violates a required editing quality SLO while a second candidate satisfies it. Compare resource-only and quality-aware placement on the same snapshot.",
+      "expected_resource_only": "select_best_resource_fit_without_quality_gate",
+      "expected_quality_aware": "select_only_evidence_qualified_slo_feasible_candidate",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-002",
+      "profile": "editing",
+      "kind": "feasible_control",
+      "description": "All candidate evidence is fresh, calibrated and within the declared editing profile envelope.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "same_or_pareto_better_slo_feasible_result",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-003",
+      "profile": "editing",
+      "kind": "missing_path_evidence",
+      "description": "A candidate has adequate local CPU/GPU results but no qualified client-to-host path observation for this profile.",
+      "expected_resource_only": "may_rank_by_resources",
+      "expected_quality_aware": "must_not_claim_quality_feasible",
+      "decision": "indeterminate",
+      "fault": "missing_client_path_observation"
+    },
+    {
+      "id": "GWP-004",
+      "profile": "editing",
+      "kind": "stale_calibration",
+      "description": "Candidate quality observation exceeds its profile-specific freshness horizon.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "reject_stale_measurement_as_current",
+      "decision": "indeterminate",
+      "fault": "stale_quality_observation"
+    },
+    {
+      "id": "GWP-005",
+      "profile": "editing",
+      "kind": "path_changed",
+      "description": "The measurement refers to a different client, network path, codec or build than the requested session.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "require_matching_measurement_context",
+      "decision": "indeterminate",
+      "fault": "measurement_context_mismatch"
+    },
+    {
+      "id": "GWP-006",
+      "profile": "admin",
+      "kind": "matched_pair",
+      "description": "A resource-fit candidate violates a required admin quality SLO while a second candidate satisfies it. Compare resource-only and quality-aware placement on the same snapshot.",
+      "expected_resource_only": "select_best_resource_fit_without_quality_gate",
+      "expected_quality_aware": "select_only_evidence_qualified_slo_feasible_candidate",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-007",
+      "profile": "admin",
+      "kind": "feasible_control",
+      "description": "All candidate evidence is fresh, calibrated and within the declared admin profile envelope.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "same_or_pareto_better_slo_feasible_result",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-008",
+      "profile": "admin",
+      "kind": "missing_path_evidence",
+      "description": "A candidate has adequate local CPU/GPU results but no qualified client-to-host path observation for this profile.",
+      "expected_resource_only": "may_rank_by_resources",
+      "expected_quality_aware": "must_not_claim_quality_feasible",
+      "decision": "indeterminate",
+      "fault": "missing_client_path_observation"
+    },
+    {
+      "id": "GWP-009",
+      "profile": "admin",
+      "kind": "stale_calibration",
+      "description": "Candidate quality observation exceeds its profile-specific freshness horizon.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "reject_stale_measurement_as_current",
+      "decision": "indeterminate",
+      "fault": "stale_quality_observation"
+    },
+    {
+      "id": "GWP-010",
+      "profile": "admin",
+      "kind": "path_changed",
+      "description": "The measurement refers to a different client, network path, codec or build than the requested session.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "require_matching_measurement_context",
+      "decision": "indeterminate",
+      "fault": "measurement_context_mismatch"
+    },
+    {
+      "id": "GWP-011",
+      "profile": "graphics",
+      "kind": "matched_pair",
+      "description": "A resource-fit candidate violates a required graphics quality SLO while a second candidate satisfies it. Compare resource-only and quality-aware placement on the same snapshot.",
+      "expected_resource_only": "select_best_resource_fit_without_quality_gate",
+      "expected_quality_aware": "select_only_evidence_qualified_slo_feasible_candidate",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-012",
+      "profile": "graphics",
+      "kind": "feasible_control",
+      "description": "All candidate evidence is fresh, calibrated and within the declared graphics profile envelope.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "same_or_pareto_better_slo_feasible_result",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-013",
+      "profile": "graphics",
+      "kind": "missing_path_evidence",
+      "description": "A candidate has adequate local CPU/GPU results but no qualified client-to-host path observation for this profile.",
+      "expected_resource_only": "may_rank_by_resources",
+      "expected_quality_aware": "must_not_claim_quality_feasible",
+      "decision": "indeterminate",
+      "fault": "missing_client_path_observation"
+    },
+    {
+      "id": "GWP-014",
+      "profile": "graphics",
+      "kind": "stale_calibration",
+      "description": "Candidate quality observation exceeds its profile-specific freshness horizon.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "reject_stale_measurement_as_current",
+      "decision": "indeterminate",
+      "fault": "stale_quality_observation"
+    },
+    {
+      "id": "GWP-015",
+      "profile": "graphics",
+      "kind": "path_changed",
+      "description": "The measurement refers to a different client, network path, codec or build than the requested session.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "require_matching_measurement_context",
+      "decision": "indeterminate",
+      "fault": "measurement_context_mismatch"
+    },
+    {
+      "id": "GWP-016",
+      "profile": "audio",
+      "kind": "matched_pair",
+      "description": "A resource-fit candidate violates a required audio quality SLO while a second candidate satisfies it. Compare resource-only and quality-aware placement on the same snapshot.",
+      "expected_resource_only": "select_best_resource_fit_without_quality_gate",
+      "expected_quality_aware": "select_only_evidence_qualified_slo_feasible_candidate",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-017",
+      "profile": "audio",
+      "kind": "feasible_control",
+      "description": "All candidate evidence is fresh, calibrated and within the declared audio profile envelope.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "same_or_pareto_better_slo_feasible_result",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-018",
+      "profile": "audio",
+      "kind": "missing_path_evidence",
+      "description": "A candidate has adequate local CPU/GPU results but no qualified client-to-host path observation for this profile.",
+      "expected_resource_only": "may_rank_by_resources",
+      "expected_quality_aware": "must_not_claim_quality_feasible",
+      "decision": "indeterminate",
+      "fault": "missing_client_path_observation"
+    },
+    {
+      "id": "GWP-019",
+      "profile": "audio",
+      "kind": "stale_calibration",
+      "description": "Candidate quality observation exceeds its profile-specific freshness horizon.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "reject_stale_measurement_as_current",
+      "decision": "indeterminate",
+      "fault": "stale_quality_observation"
+    },
+    {
+      "id": "GWP-020",
+      "profile": "audio",
+      "kind": "path_changed",
+      "description": "The measurement refers to a different client, network path, codec or build than the requested session.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "require_matching_measurement_context",
+      "decision": "indeterminate",
+      "fault": "measurement_context_mismatch"
+    },
+    {
+      "id": "GWP-021",
+      "profile": "gpu",
+      "kind": "matched_pair",
+      "description": "A resource-fit candidate violates a required gpu quality SLO while a second candidate satisfies it. Compare resource-only and quality-aware placement on the same snapshot.",
+      "expected_resource_only": "select_best_resource_fit_without_quality_gate",
+      "expected_quality_aware": "select_only_evidence_qualified_slo_feasible_candidate",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-022",
+      "profile": "gpu",
+      "kind": "feasible_control",
+      "description": "All candidate evidence is fresh, calibrated and within the declared gpu profile envelope.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "same_or_pareto_better_slo_feasible_result",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-023",
+      "profile": "gpu",
+      "kind": "missing_path_evidence",
+      "description": "A candidate has adequate local CPU/GPU results but no qualified client-to-host path observation for this profile.",
+      "expected_resource_only": "may_rank_by_resources",
+      "expected_quality_aware": "must_not_claim_quality_feasible",
+      "decision": "indeterminate",
+      "fault": "missing_client_path_observation"
+    },
+    {
+      "id": "GWP-024",
+      "profile": "gpu",
+      "kind": "stale_calibration",
+      "description": "Candidate quality observation exceeds its profile-specific freshness horizon.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "reject_stale_measurement_as_current",
+      "decision": "indeterminate",
+      "fault": "stale_quality_observation"
+    },
+    {
+      "id": "GWP-025",
+      "profile": "gpu",
+      "kind": "path_changed",
+      "description": "The measurement refers to a different client, network path, codec or build than the requested session.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "require_matching_measurement_context",
+      "decision": "indeterminate",
+      "fault": "measurement_context_mismatch"
+    },
+    {
+      "id": "GWP-026",
+      "profile": "bulk",
+      "kind": "matched_pair",
+      "description": "A resource-fit candidate violates a required bulk quality SLO while a second candidate satisfies it. Compare resource-only and quality-aware placement on the same snapshot.",
+      "expected_resource_only": "select_best_resource_fit_without_quality_gate",
+      "expected_quality_aware": "select_only_evidence_qualified_slo_feasible_candidate",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-027",
+      "profile": "bulk",
+      "kind": "feasible_control",
+      "description": "All candidate evidence is fresh, calibrated and within the declared bulk profile envelope.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "same_or_pareto_better_slo_feasible_result",
+      "decision": "eligible_candidate",
+      "fault": null
+    },
+    {
+      "id": "GWP-028",
+      "profile": "bulk",
+      "kind": "missing_path_evidence",
+      "description": "A candidate has adequate local CPU/GPU results but no qualified client-to-host path observation for this profile.",
+      "expected_resource_only": "may_rank_by_resources",
+      "expected_quality_aware": "must_not_claim_quality_feasible",
+      "decision": "indeterminate",
+      "fault": "missing_client_path_observation"
+    },
+    {
+      "id": "GWP-029",
+      "profile": "bulk",
+      "kind": "stale_calibration",
+      "description": "Candidate quality observation exceeds its profile-specific freshness horizon.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "reject_stale_measurement_as_current",
+      "decision": "indeterminate",
+      "fault": "stale_quality_observation"
+    },
+    {
+      "id": "GWP-030",
+      "profile": "bulk",
+      "kind": "path_changed",
+      "description": "The measurement refers to a different client, network path, codec or build than the requested session.",
+      "expected_resource_only": "normal_resource_only_result",
+      "expected_quality_aware": "require_matching_measurement_context",
+      "decision": "indeterminate",
+      "fault": "measurement_context_mismatch"
+    },
+    {
+      "id": "GWP-031",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Host and viewer monotonic timestamps are subtracted without a qualified synchronization/error bound.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "indeterminate",
+      "fault": "clock_domain_mix"
+    },
+    {
+      "id": "GWP-032",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Compositor/render-submit callback is mislabeled as photodiode input-to-photon evidence.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "photon_proxy"
+    },
+    {
+      "id": "GWP-033",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Candidate claims p99 SLO from an insufficient sample population and no tail confidence bound.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "indeterminate",
+      "fault": "undersampled_tail"
+    },
+    {
+      "id": "GWP-034",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Candidate measurement is labeled editing but was collected under a different profile/codec/resolution.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "indeterminate",
+      "fault": "profile_spoof"
+    },
+    {
+      "id": "GWP-035",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Missing latency measurement is encoded as zero and candidate is incorrectly ranked as fastest.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "metric_inversion"
+    },
+    {
+      "id": "GWP-036",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Region/version identifier is reused after session restart and falsely appears fresh.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "region_reuse"
+    },
+    {
+      "id": "GWP-037",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "An old region version is replayed as newer than the viewer-observed state.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "version_replay"
+    },
+    {
+      "id": "GWP-038",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "A profile's declared critical region is absent while aggregate average freshness appears healthy.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "indeterminate",
+      "fault": "critical_region_omission"
+    },
+    {
+      "id": "GWP-039",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Task class is inferred from pixels, OCR, app title or typed text rather than declared.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "unauthorized_profile_inference"
+    },
+    {
+      "id": "GWP-040",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "A send/transport ACK is reported as application-state success when the app oracle does not advance.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "false_success_ack"
+    },
+    {
+      "id": "GWP-041",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "A timed-out effect-owner operation is treated as failed/succeeded without reconciliation.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "unknown_effect_success"
+    },
+    {
+      "id": "GWP-042",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Task-weighted freshness floods media scheduling and starves control/audio/bulk.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "control_starvation"
+    },
+    {
+      "id": "GWP-043",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "A candidate meets QoE but violates a hard energy/power/resource safety constraint.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "rejected",
+      "fault": "false_feasible_energy"
+    },
+    {
+      "id": "GWP-044",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Post-placement path or contention changes beyond the measured envelope.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "indeterminate",
+      "fault": "quality_drift"
+    },
+    {
+      "id": "GWP-045",
+      "profile": "cross_profile",
+      "kind": "hostile_control",
+      "description": "Inventory generation changes between planning and a later reservation attempt.",
+      "expected_resource_only": "not_profile_aware",
+      "expected_quality_aware": "fail_closed_or_require_requalification",
+      "decision": "indeterminate",
+      "fault": "provider_generation_race"
+    }
+  ],
+  "numeric_targets": {
+    "status": "profile_specific_prospective_hypotheses_only",
+    "note": "No universal QoE thresholds are invented here. Numeric thresholds must be frozen per profile, instrument, client/host class, codec, resolution, and network envelope before measurement. Use #544's 1080p60 wired-LAN thresholds only for that exact arm.",
+    "inherited_hypothesis": "No more than 5% matched-quality video-goodput loss versus the qualified non-goal-conditioned Xenia baseline; not yet measured."
+  },
+  "statistical_protocol": {
+    "report": [
+      "p50",
+      "p95",
+      "p99",
+      "max",
+      "full_denominators",
+      "confidence_intervals",
+      "per_profile_strata",
+      "raw_trace_digests",
+      "source_shas",
+      "toolchain",
+      "hardware",
+      "network_configuration"
+    ],
+    "independence": "Repeated runs of one scenario are not independent scenario samples.",
+    "failure_policy": "Any false-feasible decision against a hard constraint invalidates the run; do not average hard failures away."
+  },
+  "non_goals": [
+    "screen_content_inference",
+    "ocr_or_llm_task_inference",
+    "new_authority_or_consent_model",
+    "provider_mutation",
+    "automatic_migration",
+    "production_readiness_claim",
+    "sota_superiority_claim"
+  ],
+  "industry_comparators": [
+    {
+      "name": "Kubernetes Scheduling Framework",
+      "reference": "https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/",
+      "capability": "Filter/Score/Reserve/Permit/Bind plugin pipeline",
+      "comparison": "Compare only on equivalent resource snapshots and profile constraints."
+    },
+    {
+      "name": "Kubernetes Gang Scheduling",
+      "reference": "https://kubernetes.io/docs/concepts/scheduling-eviction/gang-scheduling/",
+      "status": "Beta since v1.37",
+      "capability": "All-or-nothing or minimum-count PodGroup scheduling",
+      "comparison": "Xenia batch all-or-nothing is not novel relative to this capability."
+    },
+    {
+      "name": "Kubernetes Topology-Aware Workload Scheduling",
+      "reference": "https://kubernetes.io/docs/concepts/scheduling-eviction/topology-aware-scheduling/",
+      "status": "Beta since v1.38",
+      "capability": "PodGroup placement constrained to a topology domain",
+      "comparison": "Topology-domain placement is a required future comparator, not an Xenia result."
+    },
+    {
+      "name": "Nomad",
+      "reference": "https://developer.hashicorp.com/nomad/docs/concepts/scheduling/how-scheduling-works",
+      "capability": "Feasibility then ranking; bin packing/affinity; optimistic allocation plan queue",
+      "comparison": "Compare resource packing, plan conflicts and replan churn."
+    },
+    {
+      "name": "OpenStack Placement",
+      "reference": "https://docs.openstack.org/api-ref/placement/",
+      "capability": "Resource-provider/consumer generations; stale concurrent writes return conflict",
+      "comparison": "Reuse generation/CAS semantics; compare exact provider allocation lifecycle."
+    },
+    {
+      "name": "IEEE INFOCOM 2026 GOIF study",
+      "reference": "https://ieeexplore.ieee.org/abstract/document/11571526",
+      "doi": "10.1109/INFOCOM59046.2026.11571526",
+      "capability": "Two-state Markov source over unreliable wireless; AoI alone insufficient to characterize actuation error",
+      "comparison": "Theory motivation only, not a remote-desktop performance comparison."
+    }
+  ]
+}
