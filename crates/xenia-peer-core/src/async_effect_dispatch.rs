@@ -1822,6 +1822,221 @@ mod tests {
     }
 
     #[test]
+    fn cancel_prepared_with_wal_releases_the_capability_for_safe_reprepare() {
+        use crate::operation_evidence::{OperationDirection, OperationId};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x47; 32];
+        let operation_id = OperationId([0xD5; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 506).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0x91; 32],
+            )
+            .unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let first_token = journal.verified_admission(operation_id).unwrap();
+        let first_permit = gate
+            .prepare_after_verified_admission(&mut journal, first_token)
+            .unwrap();
+
+        gate.cancel_prepared_with_wal(&mut journal, first_permit)
+            .unwrap();
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            EvidenceState::Admitted
+        );
+        assert_eq!(gate.snapshot().unwrap().prepared_operations, 0);
+
+        let second_token = journal.verified_admission(operation_id).unwrap();
+        let second_permit = gate
+            .prepare_after_verified_admission(&mut journal, second_token)
+            .unwrap();
+        let guard = gate
+            .begin_dispatch_after_durable_attempt(
+                &mut journal,
+                second_permit,
+                2,
+                [0x92; 32],
+                3,
+                [0x93; 32],
+            )
+            .unwrap();
+        guard.mark_unknown_with_wal(&mut journal, 4, [0x94; 32]).unwrap();
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn preappend_attempt_error_releases_capability_for_retry() {
+        use crate::operation_evidence::{OperationDirection, OperationId};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x48; 32];
+        let operation_id = OperationId([0xD6; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 507).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                5,
+                [0xA1; 32],
+            )
+            .unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+
+        let first_token = journal.verified_admission(operation_id).unwrap();
+        let first_permit = gate
+            .prepare_after_verified_admission(&mut journal, first_token)
+            .unwrap();
+        assert!(matches!(
+            gate.begin_dispatch_after_durable_attempt(
+                &mut journal,
+                first_permit,
+                4,
+                [0xA2; 32],
+                6,
+                [0xA3; 32],
+            ),
+            Err(DurableDispatchStartError::Journal(
+                crate::operation_evidence_wal::DurableOperationJournalError::ClockRegression {
+                    previous: 5,
+                    observed: 4,
+                }
+            ))
+        ));
+        assert!(!journal.is_poisoned());
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            EvidenceState::Admitted
+        );
+
+        let retry_token = journal.verified_admission(operation_id).unwrap();
+        let retry_permit = gate
+            .prepare_after_verified_admission(&mut journal, retry_token)
+            .unwrap();
+        let guard = gate
+            .begin_dispatch_after_durable_attempt(
+                &mut journal,
+                retry_permit,
+                6,
+                [0xA4; 32],
+                7,
+                [0xA5; 32],
+            )
+            .unwrap();
+        guard.mark_unknown_with_wal(&mut journal, 8, [0xA6; 32]).unwrap();
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn byte_identical_second_journal_instance_cannot_replace_the_issuing_writer() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let original_path = temp_wal_path();
+        let substitute_path = temp_wal_path();
+        let session_fingerprint = [0x49; 32];
+        let operation_id = OperationId([0xD7; 16]);
+        let context = wal_context(
+            session_fingerprint,
+            7,
+            M1Permission::InjectInput,
+            OperationDirection::ViewerToHost,
+        );
+        let mut original =
+            DurableOperationEvidenceJournal::open(&original_path, session_fingerprint, 508)
+                .unwrap();
+        let mut substitute =
+            DurableOperationEvidenceJournal::open(&substitute_path, session_fingerprint, 508)
+                .unwrap();
+        original
+            .admit(operation_id, 1, context, 1, [0xB1; 32])
+            .unwrap();
+        substitute
+            .admit(operation_id, 1, context, 1, [0xB1; 32])
+            .unwrap();
+
+        let token = original.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            original.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut original, token)
+            .unwrap();
+
+        assert!(matches!(
+            gate.begin_dispatch_after_durable_attempt(
+                &mut substitute,
+                permit,
+                2,
+                [0xB2; 32],
+                3,
+                [0xB3; 32],
+            ),
+            Err(DurableDispatchStartError::Gate(
+                DispatchGateError::JournalInstanceMismatch
+            ))
+        ));
+        assert_eq!(
+            original.snapshot(operation_id).unwrap().state,
+            OperationState::Admitted
+        );
+        assert_eq!(
+            substitute.snapshot(operation_id).unwrap().state,
+            OperationState::Admitted
+        );
+        assert_eq!(gate.snapshot().unwrap().active, false);
+        assert!(matches!(
+            gate.prepare_after_verified_admission(
+                &mut original,
+                original.verified_admission(operation_id).unwrap()
+            ),
+            Err(DispatchGateError::GateFailedClosed)
+        ));
+
+        drop(original);
+        drop(substitute);
+        cleanup_wal_path(&original_path);
+        cleanup_wal_path(&substitute_path);
+    }
+
+    #[test]
     fn dispatch_preserves_the_exact_wal_operation_id() {
         use crate::operation_evidence::{OperationDirection, OperationId};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
