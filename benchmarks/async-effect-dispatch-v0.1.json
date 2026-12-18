@@ -398,6 +398,79 @@
         "second_gate_consumption_rejected",
         "no_dual_dispatch_permit"
       ]
+    },
+    {
+      "id": "AED-040",
+      "name": "attempted_barrier_is_synced_before_dispatch_linearization",
+      "expected": "WALAttemptedBeforeBeginDispatch",
+      "assert": [
+        "exact_permit_and_wal_context_match",
+        "mark_attempted_sync_success_precedes_gate_begin",
+        "foreign_permit_rejected_before_wal_mutation"
+      ]
+    },
+    {
+      "id": "AED-041",
+      "name": "permit_context_mismatch_cannot_advance_wal",
+      "expected": "FailClosedWithoutMutation",
+      "assert": [
+        "operation_id_matches_but_context_or_lane_differs",
+        "validate_dispatch_binding_rejects",
+        "wal_state_remains_admitted",
+        "permit_is_cancelled"
+      ]
+    },
+    {
+      "id": "AED-042",
+      "name": "local_transport_owner_acceptance_is_persisted_before_gate_retirement",
+      "expected": "CommittedAtLocalTransportBoundary",
+      "assert": [
+        "designated_owner_is_transport_adapter",
+        "wal_committed_receipt_synced",
+        "gate_in_flight_barrier_cleared_after_sync",
+        "no_peer_or_application_claim_inferred"
+      ]
+    },
+    {
+      "id": "AED-043",
+      "name": "definitive_not_committed_is_durable_before_gate_retirement",
+      "expected": "NotCommittedDurable",
+      "assert": [
+        "wal_not_committed_sync_precedes_gate_clear",
+        "no_effect_retry_under_same_id_without_policy_admission"
+      ]
+    },
+    {
+      "id": "AED-044",
+      "name": "unknown_outcome_sync_failure_keeps_gate_barrier",
+      "expected": "UnknownBarrierRetained",
+      "assert": [
+        "wal_write_failure_returns_error",
+        "unresolved_guard_drop_sets_gate_unknown",
+        "wal_reopen_of_attempted_recovers_unknown"
+      ]
+    },
+    {
+      "id": "AED-045",
+      "name": "crash_after_attempted_before_dispatch_recovers_unknown",
+      "expected": "UnknownAfterRestart",
+      "assert": [
+        "attempted_synced",
+        "no_begin_dispatch",
+        "journal_open_recovery_writes_unknown",
+        "no_automatic_retry"
+      ]
+    },
+    {
+      "id": "AED-046",
+      "name": "crash_after_local_transport_accept_before_owner_receipt_recovers_unknown",
+      "expected": "UnknownAfterRestart",
+      "assert": [
+        "transport_send_accepted",
+        "no_durable_owner_receipt",
+        "wal_replay_marks_unknown",
+        "no_remote_receipt_inferred"
+      ]
     }
   ],
   "benchmark_matrix": {
@@ -614,6 +687,17 @@
     },
     "evidence_boundary": "WAL hash-chain verification is local integrity, not external rollback-resistant witness authentication",
     "capability_revalidation": "The live journal rechecks exact current operation snapshot and original AuthorizationAdmitted event sequence/hash/context; unrelated WAL appends do not invalidate it. The dispatch gate independently prevents separately minted duplicate capabilities from preparing the same canonical OperationId twice.",
-    "one_gate_rule": "Production TransportDispatchGate::new is unavailable; a journal instance issues one complete recovery projection. Each canonical OperationId capability is reserved by that journal when a gate successfully prepares it; a second gate cannot consume the same operation. The reservation resets only when the journal is reopened after process restart."
+    "one_gate_rule": "Production TransportDispatchGate::new is unavailable; a journal instance issues one complete recovery projection. Each canonical OperationId capability is reserved by that journal when a gate successfully prepares it; a second gate cannot consume the same operation. The reservation resets only when the journal is reopened after process restart.",
+    "production_dispatch_sequence": [
+      "verify permit gate identity and exact WAL OperationContext/OperationId binding",
+      "append and sync EffectAttempted",
+      "linearize begin_dispatch immediately before transport future invocation",
+      "persist owner-defined Committed, definitive NotCommitted or UNKNOWN outcome before retiring the gate's in-flight barrier"
+    ],
+    "outcome_semantics": {
+      "Committed": "The named operation owner confirms its defined local commit point. If the owner is the transport adapter, local API acceptance is only local transport acceptance and does not imply peer receipt, remote application or user observation.",
+      "NotCommitted": "The named owner definitively proves its local commit point was not crossed.",
+      "Unknown": "The outcome is ambiguous; gate and WAL both retain UNKNOWN, blocking subsequent protected mutations until independently verified reconciliation."
+    }
   }
 }
