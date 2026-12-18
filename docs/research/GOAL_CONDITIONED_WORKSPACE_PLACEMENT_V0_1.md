@@ -224,4 +224,4 @@ Each requested metric must occur exactly once, meet its minimum sample count, an
 
 A measured hard-SLO breach on valid, matching evidence is REJECTED. Missing, duplicated, stale, future-dated, uncalibrated, under-sampled, or context-mismatched evidence is INDETERMINATE. Invalid context cannot be used to manufacture a false SLO rejection. The model does not cryptographically authenticate sources; source_authenticated is an explicit synthetic fixture seam.
 
-**Current qualification boundary:** 27 Rust integration tests are authored, not compiled or executed in this environment. The benchmark manifest records the test source and coverage. This remains a decision oracle, not a production quality estimator, path-measurement agent, or scheduler.
+**Current qualification boundary:** 29 Rust integration tests are authored, not compiled or executed in this environment. The benchmark manifest records the test source and coverage. This remains a decision oracle, not a production quality estimator, path-measurement agent, or scheduler.
