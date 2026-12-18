@@ -53,7 +53,8 @@
       "fail-closed replay on injected torn journal tail",
       "effect invocation only after successful Attempted sync",
       "reference model exercises per-operation WAL admission capability staleness and one-shot use",
-      "Reference A3 model exercises witness-anchored Attempted gating and conservative crash recovery"
+      "Reference A3 model exercises witness-anchored Attempted gating and conservative crash recovery",
+      "reference model includes writer-instance substitution, explicit safe pre-attempt cancellation, and failed compensation gate closure"
     ],
     "does_not_qualify": [
       "production WAL durability or fsync semantics",
@@ -66,7 +67,8 @@
       "actual filesystem or block-device atomicity guarantees",
       "power-loss persistence semantics of any production filesystem",
       "production capability construction/private-field guarantees are enforced by Rust type/API and separate production tests, not proven by this model",
-      "Production witness backend, live A3 effect-owner integration, and proof of owner-side exactly-once semantics"
+      "Production witness backend, live A3 effect-owner integration, and proof of owner-side exactly-once semantics",
+      "the A3 witnessed owner model is a logical reference model; it does not qualify a physical external witness service, monotonic hardware counter, or production filesystem durability"
     ]
   },
   "scenarios": [
@@ -358,6 +360,39 @@
         "receipt_missing",
         "unknown_requires_reconciliation",
         "no_auto_retry"
+      ]
+    },
+    {
+      "id": "DFX-026",
+      "name": "byte-identical-wal-copy-cannot-use-live-admission-capability",
+      "expected": "WriterInstanceMismatch",
+      "assert": [
+        "admission_capability_binds_open_writer_id",
+        "same_session_and_operation_bytes_are_insufficient",
+        "no_dispatch_permit_on_writer_substitution"
+      ]
+    },
+    {
+      "id": "DFX-027",
+      "name": "explicit-pre-attempt-cancel-reuses-original-operation",
+      "expected": "SameOperationRepreparable",
+      "assert": [
+        "Attempted_not_written",
+        "WAL_state_remains_admitted",
+        "capability_reservation_released",
+        "same_operation_id_and_sequence_reissued"
+      ]
+    },
+    {
+      "id": "DFX-028",
+      "name": "failed-not-committed-compensation-blocks-all-new_mutations",
+      "expected": "GateFailedClosed",
+      "assert": [
+        "Attempted_record_may_be_durable",
+        "revoke_wins_before_dispatch",
+        "NotCommitted_append_fails",
+        "gate_enters_terminal_failed_closed",
+        "reopen_and_replay_required"
       ]
     }
   ],
