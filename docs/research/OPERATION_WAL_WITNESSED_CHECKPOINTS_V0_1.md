@@ -90,7 +90,7 @@ Implemented in this branch:
 - independent witness bundles and bounded M-of-N verification;
 - host/witness key separation;
 - optional checkpoint age/future-skew verification;
-- tests for all small consistency prefixes, all small inclusion positions, altered/truncated/extra proofs, forked history, replay-stable checkpoint generation, quorum behavior and trust-on-first-use bootstrap.
+- tests for all small consistency prefixes, all small inclusion positions, a 32,768-record maximum-WAL proof-bound case, altered/truncated/extra proofs, forked history, replay-stable checkpoint generation, quorum behavior and trust-on-first-use bootstrap.
 
 Not implemented yet:
 - a networked independent witness service and its durable storage backend;
