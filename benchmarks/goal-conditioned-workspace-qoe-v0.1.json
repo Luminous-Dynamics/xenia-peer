@@ -650,12 +650,12 @@
   "reference_model": {
     "status": "authored_not_compiled_or_executed",
     "source": "crates/xenia-workspace-model/tests/quality_evidence_contract.rs",
-    "test_count": 29,
+    "test_count": 30,
     "production_api_changes": false,
     "third_party_dependencies": false,
     "synthetic_seams": [
-      "source_authenticated boolean",
-      "raw trace digest fixture string"
+      "per-metric source_authenticated boolean",
+      "per-metric raw trace digest fixture string"
     ],
     "checked_bindings": [
       "profile id/version",
@@ -669,7 +669,8 @@
       "observation freshness",
       "source authentication fixture",
       "raw trace digest shape",
-      "instrument calibration id/uncertainty"
+      "instrument calibration id/uncertainty",
+      "per-metric source identity and observation time"
     ],
     "metric_contracts": {
       "InputToPhotonP95Us": {
@@ -736,6 +737,7 @@
     "hard SLO breach precedence over unrelated missing metric",
     "mismatched context cannot create false rejection",
     "duplicate profile metric requirements fail closed",
-    "zero-sample profile requirements fail closed"
+    "zero-sample profile requirements fail closed",
+    "per-metric source identity and freshness"
   ]
 }
