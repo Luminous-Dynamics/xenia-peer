@@ -204,3 +204,25 @@ The proposed contribution is a reproducible chain from declared task quality to 
 ## 11. Privacy and non-claims
 
 No screen-content understanding, OCR, LLM inference over user sessions, or sensitive application metadata is used. Profiles are explicit and bounded. Region/task weights cannot authorize effects or starve control/audio/bulk. No provider mutation, automatic migration, production readiness, certification, or performance/SOTA result is claimed.
+
+
+### Current parity boundaries (documentation checked 18 December 2026)
+
+Kubernetes is not merely a Filter/Score scheduler baseline anymore. Its documentation currently marks Gang Scheduling beta since v1.37 and Topology-Aware Workload Scheduling beta since v1.38. Gang scheduling supports all-or-nothing or minimum-count PodGroup placement; topology-aware scheduling can constrain a group to a topology domain. Xenia's all-or-nothing batch solver therefore is not novel relative to current Kubernetes capabilities. Compare it against the full relevant Workload/PodGroup and topology profile, not a legacy single-Pod placement loop.
+
+Nomad's documented scheduler separates feasibility checking from ranking, primarily uses bin packing with affinity/anti-affinity, and submits an allocation plan to a plan queue. That queue resolves optimistic concurrency by accepting or rejecting plans and feeding conflicts back to the scheduler for re-planning. This is a mature baseline for Xenia's future plan/reservation conflict handling; Xenia's separate UNKNOWN state must still be reconciled against provider operation identity rather than confused with a rejected plan.
+
+OpenStack Placement already protects concurrent allocation changes with resource-provider and consumer generations. A stale generation returns a conflict, after which the client should re-read, re-evaluate and retry with fresh state. Xenia should reuse this CAS/versioning discipline; novelty is not in generation checks themselves.
+
+The GOIF research basis is also carefully bounded. The IEEE INFOCOM 2026 paper *Beyond Age of Information: Joint Optimization of Sampling, Processing, and Actuation Accuracy in Goal-Oriented Communication* studies a two-state Markov source over an unreliable wireless channel and shows that average AoI alone can be insufficient to characterize actuation error. It is a theoretical/networking motivation for Xenia's experiment—not evidence that a remote-desktop system achieves a particular QoE result. The Version-AoI line of work likewise motivates version/freshness metrics, but must be tested with Xenia's explicit non-content application markers and external instruments.
+
+Matched references:
+- Kubernetes Gang Scheduling (beta v1.37): https://kubernetes.io/docs/concepts/scheduling-eviction/gang-scheduling/
+- Kubernetes Topology-Aware Workload Scheduling (beta v1.38): https://kubernetes.io/docs/concepts/scheduling-eviction/topology-aware-scheduling/
+- Kubernetes Scheduling Framework: https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/
+- Nomad scheduler feasibility, ranking and plan queue: https://developer.hashicorp.com/nomad/docs/concepts/scheduling/how-scheduling-works
+- Nomad affinity/spread and bin-packing: https://developer.hashicorp.com/nomad/docs/job-scheduling
+- OpenStack resource-provider / consumer generations and concurrent update: https://docs.openstack.org/api-ref/placement/
+- IEEE INFOCOM 2026 GOIF paper, DOI 10.1109/INFOCOM59046.2026.11571526: https://ieeexplore.ieee.org/abstract/document/11571526
+
+These are capability and theory references, not matched performance results. Xenia must benchmark against pinned versions, identical candidate snapshots, equivalent objective/constraint sets, and the same external measurement boundary.
