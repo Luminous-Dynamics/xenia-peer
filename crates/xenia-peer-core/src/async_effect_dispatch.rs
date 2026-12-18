@@ -1715,6 +1715,82 @@ mod tests {
     }
 
     #[test]
+    fn failed_not_committed_compensation_poisoned_gate_and_requires_recovery() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x4F; 32];
+        let operation_id = OperationId([0xE8; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 512).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xF1; 32],
+            )
+            .unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let token = journal.verified_admission(operation_id).unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, token)
+            .unwrap();
+
+        // Revoke wins before begin_dispatch. Attempted sync succeeds; the
+        // compensation NotCommitted append is then fault-injected to fail.
+        gate.revoke(8, [0xF2; 32]).unwrap();
+        journal.fail_wal_append_after_for_test(1);
+        assert!(matches!(
+            gate.begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                2,
+                [0xF3; 32],
+                3,
+                [0xF4; 32],
+            ),
+            Err(DurableDispatchStartError::NotCommittedPersistence { .. })
+        ));
+        assert!(journal.is_poisoned());
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Attempted
+        );
+        assert!(!gate.snapshot().unwrap().active);
+        let another = OperationId([0xE9; 16]);
+        journal
+            .admit(
+                another,
+                2,
+                wal_context(
+                    session_fingerprint,
+                    8,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                4,
+                [0xF5; 32],
+            )
+            .unwrap_err();
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
     fn failed_unknown_wal_write_leaves_dispatch_gate_unknown() {
         use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
