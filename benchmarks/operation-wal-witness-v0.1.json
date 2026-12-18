@@ -243,6 +243,16 @@
         "sync-new-head-before-acceptance-response",
         "restart-recovers-single-monotonic-head"
       ]
+    },
+    {
+      "id": "WIT-039",
+      "name": "consistency-proof-at-maximum-wal-size",
+      "expected": "ProofBoundRespected",
+      "assert": [
+        "record_count_32768",
+        "proof_nodes_at_most_64",
+        "root_and_extension_verify"
+      ]
     }
   ],
   "current_test_coverage": {
@@ -255,7 +265,8 @@
     "host_witness_key_separation": true,
     "live_process_crash_campaign": false,
     "remote_witness_network": false,
-    "cross_witness_gossip": false
+    "cross_witness_gossip": false,
+    "maximum_wal_size_consistency_proof_test": true
   },
   "provisional_targets_not_results": {
     "consistency_proof_nodes_at_max_wal": 64,
