@@ -77,6 +77,8 @@ pub struct DispatchRequest {
     pub context_digest: [u8; 32],
     /// Current authority/rekey epoch independently checked by the caller.
     pub authority_epoch: u64,
+    /// Private identity of the exact open WAL writer that issued this request.
+    journal_instance_id: [u8; 16],
 }
 
 /// Opaque, non-cloneable permit for one transport-dispatch admission.
@@ -492,6 +494,8 @@ pub enum DispatchGateError {
     InFlightOutstanding,
     /// Durable attempt/compensation state became uncertain; reopen from WAL.
     GateFailedClosed,
+    /// A permit was presented with a different open journal writer instance.
+    JournalInstanceMismatch,
     /// The recovered WAL projection is incomplete or internally inconsistent.
     InvalidRecoveryState,
     /// The WAL admission capability no longer matches a current Admitted record.
@@ -522,6 +526,7 @@ struct OperationRecord {
 #[derive(Debug)]
 struct DispatchInner {
     session_fingerprint: [u8; 32],
+    journal_instance_id: [u8; 16],
     authority_epoch: u64,
     last_admitted_sequence: Option<u64>,
     phase: GatePhase,
@@ -588,6 +593,7 @@ impl TransportDispatchGate {
     ) -> Result<Self, DispatchGateError> {
         Self::restore_inner(
             session_fingerprint,
+            [0; 16],
             authority_epoch,
             DispatchRecoveryState::default(),
         )
@@ -601,6 +607,7 @@ impl TransportDispatchGate {
     /// in-memory gate, remains the source of truth for the projection.
     fn restore_inner(
         session_fingerprint: [u8; 32],
+        journal_instance_id: [u8; 16],
         authority_epoch: u64,
         recovery: DispatchRecoveryState,
     ) -> Result<Self, DispatchGateError> {
@@ -669,6 +676,7 @@ impl TransportDispatchGate {
             gate_id,
             inner: Arc::new(Mutex::new(DispatchInner {
                 session_fingerprint,
+                journal_instance_id,
                 authority_epoch,
                 last_admitted_sequence,
                 phase: GatePhase::Active,
@@ -724,7 +732,7 @@ impl TransportDispatchGate {
                 return Err(DispatchGateError::InvalidRecoveryState);
             }
         }
-        Self::restore_inner(session_fingerprint, authority_epoch, recovery)
+        Self::restore_inner(session_fingerprint, [0; 16], authority_epoch, recovery)
     }
 
     /// Restore the dispatch gate from a complete, integrity-verified WAL
@@ -738,6 +746,7 @@ impl TransportDispatchGate {
             return Err(DispatchGateError::SessionMismatch);
         }
         let head = projection.journal_head();
+        let journal_instance_id = projection.journal_instance_id();
         let mut recovery = DispatchRecoveryState {
             last_admitted_sequence: head.last_operation_sequence,
             ..DispatchRecoveryState::default()
@@ -781,7 +790,12 @@ impl TransportDispatchGate {
                 }
             }
         }
-        Self::restore_inner(session_fingerprint, authority_epoch, recovery)
+        Self::restore_inner(
+            session_fingerprint,
+            journal_instance_id,
+            authority_epoch,
+            recovery,
+        )
     }
 
     /// Test-only raw-request surface retained for the gate's isolated unit
@@ -817,7 +831,11 @@ impl TransportDispatchGate {
         journal
             .validate_verified_admission(&admission)
             .map_err(map_wal_capability_error)?;
-        let request = dispatch_request_from_snapshot(admission.snapshot())?;
+        let journal_instance_id = admission.journal_instance_id();
+        if journal.journal_instance_id() != journal_instance_id {
+            return Err(DispatchGateError::StaleWalAdmission);
+        }
+        let request = dispatch_request_from_snapshot(admission.snapshot(), journal_instance_id)?;
         let permit = self.prepare_request(request)?;
         if let Err(error) = journal.consume_verified_admission(&admission) {
             // Do not leave a prepared permit alive if the journal could not
@@ -835,6 +853,9 @@ impl TransportDispatchGate {
         let mut inner = self.lock()?;
         if request.session_fingerprint != inner.session_fingerprint {
             return Err(DispatchGateError::SessionMismatch);
+        }
+        if request.journal_instance_id != inner.journal_instance_id {
+            return Err(DispatchGateError::StaleWalAdmission);
         }
         if inner.phase == GatePhase::FailedClosed {
             return Err(DispatchGateError::GateFailedClosed);
@@ -927,6 +948,13 @@ impl TransportDispatchGate {
             ));
         }
         let request = permit.request;
+        if journal.journal_instance_id() != request.journal_instance_id {
+            self.fail_closed();
+            drop(permit);
+            return Err(DurableDispatchStartError::Gate(
+                DispatchGateError::JournalInstanceMismatch,
+            ));
+        }
         let evidence_direction = match request.direction {
             DispatchDirection::HostToViewer => EvidenceDirection::HostToViewer,
             DispatchDirection::ViewerToHost => EvidenceDirection::ViewerToHost,
@@ -1271,6 +1299,7 @@ fn map_wal_capability_error(
 
 fn dispatch_request_from_snapshot(
     snapshot: OperationSnapshot,
+    journal_instance_id: [u8; 16],
 ) -> Result<DispatchRequest, DispatchGateError> {
     let authority_epoch = snapshot
         .context
@@ -1288,6 +1317,7 @@ fn dispatch_request_from_snapshot(
         direction,
         context_digest: snapshot.context.digest(),
         authority_epoch,
+        journal_instance_id,
     })
 }
 
