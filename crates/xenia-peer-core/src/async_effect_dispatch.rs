@@ -871,7 +871,10 @@ impl TransportDispatchGate {
                     record.state,
                     OperationState::Prepared | OperationState::RecoveredNotAttempted
                 )
-                .then_some((*operation_id, matches!(record.state, OperationState::Prepared)))
+                .then_some((
+                    *operation_id,
+                    matches!(record.state, OperationState::Prepared),
+                ))
             })
             .collect();
         for (operation_id, was_prepared) in unstarted_operations {
