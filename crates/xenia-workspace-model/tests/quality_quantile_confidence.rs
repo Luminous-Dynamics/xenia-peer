@@ -135,8 +135,8 @@ fn exact_quantile_interval(
     // P(X_(k) <= q_p <= X_(l)) = P(k <= B <= l-1),
     // where B ~ Binomial(n, p). Keep each excluded tail <= alpha/2.
     let lower_rank = (1..=n)
-        .filter(|rank| cumulative[rank - 1] <= tail_probability)
-        .last();
+        .rev()
+        .find(|rank| cumulative[rank - 1] <= tail_probability);
     let upper_rank = (1..=n).find(|rank| cumulative[rank - 1] >= 1.0 - tail_probability);
 
     let (lower_rank, upper_rank) = match (lower_rank, upper_rank) {
