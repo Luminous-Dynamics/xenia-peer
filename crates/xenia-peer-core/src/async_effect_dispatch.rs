@@ -553,6 +553,14 @@ pub enum DurableDispatchOutcomeError {
 
 /// Failure to cross the durable Attempted barrier and local dispatch gate.
 #[derive(Debug)]
+pub enum DurableDispatchCancelError {
+    /// The prepared permit or gate state did not match.
+    Gate(DispatchGateError),
+    /// The live WAL could not release the unattempted admission reservation.
+    Journal(crate::operation_evidence_wal::DurableOperationJournalError),
+}
+
+#[derive(Debug)]
 pub enum DurableDispatchStartError {
     /// The not-committed record must be ordered after the Attempted record.
     InvalidTickOrder,
@@ -920,6 +928,61 @@ impl TransportDispatchGate {
         })
     }
 
+    /// Explicitly cancel a prepared WAL-backed permit before the Attempted
+    /// barrier. This releases the in-process journal reservation while the
+    /// operation is still Admitted, allowing a fresh capability to be minted.
+    /// Dropping a permit without this method is fail-closed: the journal keeps
+    /// the capability consumed until the writer is reopened.
+    pub fn cancel_prepared_with_wal(
+        &self,
+        journal: &mut DurableOperationEvidenceJournal,
+        mut permit: DispatchPermit,
+    ) -> Result<(), DurableDispatchCancelError> {
+        if permit.gate_id != self.gate_id || !Arc::ptr_eq(&permit.inner, &self.inner) {
+            return Err(DurableDispatchCancelError::Gate(
+                DispatchGateError::ForeignPermit,
+            ));
+        }
+        if journal.journal_instance_id() != permit.request.journal_instance_id {
+            self.fail_closed();
+            return Err(DurableDispatchCancelError::Gate(
+                DispatchGateError::JournalInstanceMismatch,
+            ));
+        }
+        let mut inner = self
+            .lock()
+            .map_err(DurableDispatchCancelError::Gate)?;
+        if inner.phase == GatePhase::FailedClosed {
+            return Err(DurableDispatchCancelError::Gate(
+                DispatchGateError::GateFailedClosed,
+            ));
+        }
+        let record = inner
+            .operations
+            .get(&permit.request.operation_id)
+            .copied()
+            .ok_or(DurableDispatchCancelError::Gate(
+                DispatchGateError::OperationNotFound,
+            ))?;
+        if record.request != permit.request || !matches!(record.state, OperationState::Prepared) {
+            return Err(DurableDispatchCancelError::Gate(
+                DispatchGateError::OperationNotInFlight,
+            ));
+        }
+        if let Err(error) = journal.release_unattempted_dispatch_capability(permit.request.operation_id) {
+            inner.phase = GatePhase::FailedClosed;
+            return Err(DurableDispatchCancelError::Journal(error));
+        }
+        inner.operations.remove(&permit.request.operation_id);
+        inner.prepared_count = inner.prepared_count.saturating_sub(1);
+        inner.cancelled_before_dispatch_total =
+            inner.cancelled_before_dispatch_total.saturating_add(1);
+        permit.consumed = true;
+        drop(inner);
+        drop(permit);
+        Ok(())
+    }
+
     /// Persist and sync the Attempted barrier before crossing the local
     /// dispatch linearization point. Production callers must use this method
     /// instead of calling the gate without a durable WAL Attempted record.
@@ -959,18 +1022,29 @@ impl TransportDispatchGate {
             DispatchDirection::HostToViewer => EvidenceDirection::HostToViewer,
             DispatchDirection::ViewerToHost => EvidenceDirection::ViewerToHost,
         };
-        journal
-            .validate_dispatch_binding(
-                request.operation_id,
-                request.operation_sequence,
-                request.session_fingerprint,
-                request.lane,
-                evidence_direction,
-                request.authority_epoch,
-                request.context_digest,
-            )
-            .map_err(DurableDispatchStartError::Journal)?;
         let operation_id = request.operation_id;
+        if let Err(journal_error) = journal.validate_dispatch_binding(
+            operation_id,
+            request.operation_sequence,
+            request.session_fingerprint,
+            request.lane,
+            evidence_direction,
+            request.authority_epoch,
+            request.context_digest,
+        ) {
+            // A binding rejection before Attempted cannot invoke an effect.
+            // Release the consumed capability only when the exact writer is
+            // healthy and the operation remains Admitted.
+            drop(permit);
+            if journal.is_poisoned()
+                || journal
+                    .release_unattempted_dispatch_capability(operation_id)
+                    .is_err()
+            {
+                self.fail_closed();
+            }
+            return Err(DurableDispatchStartError::Journal(journal_error));
+        }
         if let Err(journal_error) = journal.mark_attempted(
             operation_id,
             attempted_at_ticks,
