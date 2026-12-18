@@ -448,5 +448,30 @@
       "network calls",
       "workflow readiness"
     ]
+  },
+  "future_heuristic_targets": {
+    "status": "targets_for_future_heuristic_not_current_results",
+    "comparison_population": "all cases where the exact oracle returns a complete plan within its published bounds",
+    "latency_first": {
+      "primary_metric": "aggregate_latency_ms",
+      "maximum_relative_regret": 0.01
+    },
+    "pack_first": {
+      "primary_metric": "active_resource_count",
+      "maximum_allowed_active_resource_count_gap": 0,
+      "secondary_metric": "aggregate_latency_ms",
+      "maximum_relative_regret": 0.01
+    },
+    "pareto_frontier": {
+      "required_exact_frontier_coverage": 1,
+      "rule": "every exact non-dominated objective vector must be represented by the heuristic output or dominated only within a separately declared epsilon"
+    },
+    "hard_gates": {
+      "resource_oversubscription": 0,
+      "hard_constraint_violations": 0,
+      "stale_observation_selections": 0,
+      "cross_tenant_assignments": 0
+    },
+    "no_weighted_composite_score": true
   }
 }
