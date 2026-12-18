@@ -62,7 +62,9 @@ struct QualityRequest {
     now_ms: u64,
     maximum_observation_age_ms: u64,
     maximum_clock_error_us: u64,
+    maximum_calibration_uncertainty_us: u64,
     requirements: Vec<MetricRequirement>,
+
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,7 +95,10 @@ struct QualityObservation {
     observed_at_ms: u64,
     source_authenticated: bool,
     raw_trace_digest: String,
+    instrument_calibration_id: String,
+    calibration_uncertainty_us: u64,
     measurements: Vec<MetricObservation>,
+
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +127,8 @@ enum Reason {
     StaleObservation,
     UnauthenticatedSource,
     InvalidTraceDigest,
+    MissingCalibration,
+    CalibrationUncertaintyTooLarge,
     MissingMetric,
     DuplicateMetric,
     UnexpectedMetric,
@@ -255,6 +262,12 @@ fn evaluate(
     if !valid_trace_digest(&observation.raw_trace_digest) {
         reasons.insert(Reason::InvalidTraceDigest);
     }
+    if observation.instrument_calibration_id.trim().is_empty() {
+        reasons.insert(Reason::MissingCalibration);
+    }
+    if observation.calibration_uncertainty_us > request.maximum_calibration_uncertainty_us {
+        reasons.insert(Reason::CalibrationUncertaintyTooLarge);
+    }
 
     // Do not treat measurements for a different profile/path/build as a
     // reliable SLO rejection. They are unqualified evidence, not comparable
@@ -344,6 +357,7 @@ fn request() -> QualityRequest {
         now_ms: 50_000,
         maximum_observation_age_ms: 5_000,
         maximum_clock_error_us: 2_000,
+        maximum_calibration_uncertainty_us: 1_000,
         requirements: vec![
             MetricRequirement {
                 metric: Metric::InputToPhotonP95Us,
@@ -393,6 +407,8 @@ fn observation() -> QualityObservation {
         observed_at_ms: 48_000,
         source_authenticated: true,
         raw_trace_digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        instrument_calibration_id: "external-lab-calibration-v1".into(),
+        calibration_uncertainty_us: 200,
         measurements: vec![
             MetricObservation {
                 metric: Metric::InputToPhotonP95Us,
@@ -661,4 +677,65 @@ fn audio_and_control_require_endpoint_monotonic_measurements() {
         verdict.reasons.iter().filter(|r| **r == Reason::WrongClockBasis).count(),
         2
     );
+}
+#[test]
+fn missing_instrument_calibration_is_indeterminate() {
+    let mut evidence = observation();
+    evidence.instrument_calibration_id.clear();
+    let verdict = evaluate(&request(), &evidence);
+    assert_eq!(verdict.disposition, Disposition::Indeterminate);
+    assert!(verdict.reasons.contains(&Reason::MissingCalibration));
+}
+
+#[test]
+fn calibration_uncertainty_must_fit_the_profile_bound() {
+    let mut evidence = observation();
+    evidence.calibration_uncertainty_us = 1_001;
+    let verdict = evaluate(&request(), &evidence);
+    assert_eq!(verdict.disposition, Disposition::Indeterminate);
+    assert!(verdict
+        .reasons
+        .contains(&Reason::CalibrationUncertaintyTooLarge));
+}
+
+#[test]
+fn calibrated_high_speed_camera_is_an_allowed_photon_instrument() {
+    let mut evidence = observation();
+    evidence.measurements[0].instrument = Instrument::CalibratedHighSpeedCamera;
+    assert_eq!(
+        evaluate(&request(), &evidence).disposition,
+        Disposition::Eligible
+    );
+}
+
+#[test]
+fn profile_resolution_frame_rate_and_quality_condition_are_bound() {
+    for mutation in 0..3 {
+        let mut evidence = observation();
+        match mutation {
+            0 => evidence.resolution_width = 2560,
+            1 => evidence.frames_per_second = 120,
+            _ => evidence.quality_condition = "different-quality-target".into(),
+        }
+        assert_eq!(
+            evaluate(&request(), &evidence).disposition,
+            Disposition::Indeterminate
+        );
+    }
+}
+
+#[test]
+fn provider_resource_and_client_identity_are_bound() {
+    for mutation in 0..3 {
+        let mut evidence = observation();
+        match mutation {
+            0 => evidence.provider_id = "provider-b".into(),
+            1 => evidence.resource_id = "resource-02".into(),
+            _ => evidence.client_class = "other-client".into(),
+        }
+        assert_eq!(
+            evaluate(&request(), &evidence).disposition,
+            Disposition::Indeterminate
+        );
+    }
 }
