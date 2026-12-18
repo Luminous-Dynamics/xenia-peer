@@ -2022,11 +2022,9 @@ mod tests {
             OperationState::Admitted
         );
         assert_eq!(gate.snapshot().unwrap().active, false);
+        let blocked_token = original.verified_admission(operation_id).unwrap();
         assert!(matches!(
-            gate.prepare_after_verified_admission(
-                &mut original,
-                original.verified_admission(operation_id).unwrap()
-            ),
+            gate.prepare_after_verified_admission(&mut original, blocked_token),
             Err(DispatchGateError::GateFailedClosed)
         ));
 
