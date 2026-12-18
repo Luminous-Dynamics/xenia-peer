@@ -157,12 +157,18 @@ impl From<JournalHeadWitnessError> for JournalHeadAnchorError {
 #[derive(Debug)]
 pub struct VerifiedJournalHeadAnchor {
     checkpoint: JournalHeadCheckpoint,
+    journal_instance_id: [u8; 16],
 }
 
 impl VerifiedJournalHeadAnchor {
     /// The exact checkpoint accepted by the independent witness.
     pub fn checkpoint(&self) -> JournalHeadCheckpoint {
         self.checkpoint
+    }
+
+    /// Exact open journal writer that created this capability.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
     }
 }
 
@@ -179,6 +185,7 @@ pub struct VerifiedAttemptedOperation {
     attempt_event_hash: [u8; 32],
     attempt_evidence_digest: [u8; 32],
     checkpoint: JournalHeadCheckpoint,
+    journal_instance_id: [u8; 16],
 }
 
 impl VerifiedAttemptedOperation {
@@ -201,6 +208,11 @@ impl VerifiedAttemptedOperation {
     pub fn checkpoint(&self) -> JournalHeadCheckpoint {
         self.checkpoint
     }
+
+    /// Exact open WAL writer that minted this capability.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
+    }
 }
 
 /// Move-only capability handed to an A3 effect owner after the exact
@@ -213,6 +225,7 @@ pub struct A3EffectOwnerPermit {
     attempt_event_hash: [u8; 32],
     attempt_evidence_digest: [u8; 32],
     checkpoint: JournalHeadCheckpoint,
+    journal_instance_id: [u8; 16],
 }
 
 impl A3EffectOwnerPermit {
@@ -234,6 +247,11 @@ impl A3EffectOwnerPermit {
     /// The complete checkpoint that includes the Attempted event.
     pub fn checkpoint(&self) -> JournalHeadCheckpoint {
         self.checkpoint
+    }
+
+    /// Exact open WAL writer that authorized the owner invocation.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
     }
 }
 
@@ -295,6 +313,7 @@ where
         attempt_event_hash: capability.attempt_event_hash,
         attempt_evidence_digest: capability.attempt_evidence_digest,
         checkpoint: capability.checkpoint,
+        journal_instance_id: capability.journal_instance_id,
     };
     owner.invoke_once(permit).map_err(A3EffectInvocationError::Owner)
 }
@@ -386,7 +405,10 @@ pub fn verify_journal_head_capability<W: JournalHeadWitness>(
             recovered_sequence: journal.head_candidate().journal_sequence,
         });
     }
-    Ok(VerifiedJournalHeadAnchor { checkpoint })
+    Ok(VerifiedJournalHeadAnchor {
+        checkpoint,
+        journal_instance_id: journal.journal_instance_id(),
+    })
 }
 
 /// Append the current WAL head containing one exact Attempted event to the
@@ -409,6 +431,7 @@ pub fn anchor_attempted_operation<W: JournalHeadWitness>(
             DurableOperationJournalError::ReplayDivergence,
         ));
     }
+    let journal_instance_id = journal.journal_instance_id();
     if journal.anchored_attempt_capability_reserved(operation_id) {
         return Err(JournalHeadAnchorError::Journal(
             DurableOperationJournalError::AttemptedCapabilityConsumed,
@@ -498,6 +521,7 @@ pub fn anchor_attempted_operation<W: JournalHeadWitness>(
         attempt_event_hash,
         attempt_evidence_digest,
         checkpoint: anchored,
+        journal_instance_id,
     })
 }
 
@@ -512,6 +536,7 @@ pub fn validate_attempted_operation<W: JournalHeadWitness>(
 ) -> Result<(), JournalHeadAnchorError> {
     let operation_id = capability.snapshot.operation_id;
     if !journal.verify_operation_chain()
+        || journal.journal_instance_id() != capability.journal_instance_id
         || !journal.anchored_attempt_capability_reserved(operation_id)
     {
         return Err(JournalHeadAnchorError::AttemptedCapabilityStale { operation_id });
