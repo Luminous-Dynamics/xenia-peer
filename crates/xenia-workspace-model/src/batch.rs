@@ -919,6 +919,79 @@ mod tests {
     }
 
     #[test]
+    fn exact_oracle_supports_four_workspaces_and_six_resources() {
+        let resources = (0..6)
+            .map(|index| {
+                resource(
+                    &format!("provider-{}", index % 2),
+                    &format!("node-{index}"),
+                    4_000,
+                    8_000,
+                    2,
+                    2 + index as u32,
+                )
+            })
+            .collect::<Vec<_>>();
+        let intents = (0..4)
+            .map(|index| {
+                intent(
+                    &format!("workspace-{index}"),
+                    demand(1_000 + index as u64 * 250, 1_000, 1),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        for objective in [BatchObjective::LatencyFirst, BatchObjective::PackFirst] {
+            let oracle = brute_force_oracle(&intents, &resources, objective);
+            let actual = plan_batch(
+                &intents,
+                &resources,
+                "policy-v1",
+                NOW,
+                objective,
+            )
+            .unwrap()
+            .selected;
+            assert_eq!(actual, oracle, "4x6 oracle mismatch for {objective:?}");
+            assert!(actual.is_some());
+        }
+    }
+
+    #[test]
+    fn search_node_limit_returns_error_not_partial_assignment() {
+        let resources = (0..MAX_BATCH_RESOURCES)
+            .map(|index| {
+                resource(
+                    &format!("provider-{}", index % 3),
+                    &format!("node-{index:02}"),
+                    1_000,
+                    1_000,
+                    1,
+                    index as u32 + 1,
+                )
+            })
+            .collect::<Vec<_>>();
+        let intents = (0..MAX_BATCH_WORKSPACES)
+            .map(|index| {
+                intent(
+                    &format!("workspace-{index:02}"),
+                    demand(1_000, 1_000, 1),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            plan_batch(
+                &intents,
+                &resources,
+                "policy-v1",
+                NOW,
+                BatchObjective::LatencyFirst,
+            ),
+            Err(BatchPlannerError::SearchNodeLimitExceeded { .. })
+        ));
+    }
+
+    #[test]
     fn canonical_batch_preimage_is_order_invariant_and_binds_policy_objective_and_time() {
         let mut a = intent("workspace-a", demand(1_000, 1_000, 1));
         let mut b = intent("workspace-b", demand(1_000, 1_000, 1));
