@@ -363,7 +363,7 @@
       ]
     },
     {
-      "id": "DFX-026",
+      "id": "DFX-032",
       "name": "byte-identical-wal-copy-cannot-use-live-admission-capability",
       "expected": "WriterInstanceMismatch",
       "assert": [
@@ -373,7 +373,7 @@
       ]
     },
     {
-      "id": "DFX-027",
+      "id": "DFX-033",
       "name": "explicit-pre-attempt-cancel-reuses-original-operation",
       "expected": "SameOperationRepreparable",
       "assert": [
@@ -384,7 +384,7 @@
       ]
     },
     {
-      "id": "DFX-028",
+      "id": "DFX-034",
       "name": "failed-not-committed-compensation-blocks-all-new_mutations",
       "expected": "GateFailedClosed",
       "assert": [
