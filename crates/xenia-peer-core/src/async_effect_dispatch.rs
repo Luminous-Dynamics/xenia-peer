@@ -595,6 +595,10 @@ impl TransportDispatchGate {
     /// sessions, including brand-new empty journals, must be created from a
     /// one-time VerifiedOperationJournalProjection.
     #[cfg(test)]
+    /// Empty-gate constructor for isolated unit tests only. Production gates,
+    /// including new sessions, must be created from a complete verified WAL
+    /// projection so no prior UNKNOWN operation can be omitted.
+    #[cfg(test)]
     pub fn new(
         session_fingerprint: [u8; 32],
         authority_epoch: u64,
