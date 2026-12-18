@@ -524,10 +524,16 @@ mod tests {
         journal
             .mark_committed(OperationId([4; 16]), 3, [53; 32])
             .unwrap();
-        let candidate = signed_anchor(journal.head_candidate(), &ledger_key, &witnesses, 110);
+        let candidate = signed_anchor(journal.head_candidate(), &ledger_key, &witnesses, 1_990);
         let policy = policy(&ledger_key, &witnesses, session, 44);
+        assert!(matches!(
+            previous.verify_startup(&journal, &policy, 2_000),
+            Err(OperationWalAnchorError::Continuity(
+                CheckpointContinuityError::CheckpointTooOld { .. }
+            ))
+        ));
         previous
-            .verify_successor_against_journal(&candidate, &journal, &policy, 120)
+            .verify_successor_against_journal(&candidate, &journal, &policy, 2_000)
             .unwrap_or_else(|error| panic!("successor verification failed: {error:?}"));
 
         let mut stale_candidate = candidate.clone();
@@ -598,6 +604,51 @@ mod tests {
             anchor.verify(&wrong_key_policy, 110),
             Err(OperationWalAnchorError::LedgerKeyMismatch)
         ));
+    }
+
+    #[test]
+    fn file_mutation_after_open_is_detected_by_prefix_verification() {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let dir = temp_dir();
+        let path = dir.join("session.wal");
+        let session = [5; 32];
+        let ledger_key = SigningKey::from_bytes(&[51; 32]);
+        let witnesses = [
+            SigningKey::from_bytes(&[52; 32]),
+            SigningKey::from_bytes(&[53; 32]),
+        ];
+        let mut journal = make_journal(&path, session);
+        journal
+            .admit(OperationId([5; 16]), 1, context(session), 1, [61; 32])
+            .unwrap();
+        let anchor = signed_anchor(journal.head_candidate(), &ledger_key, &witnesses, 100);
+        let policy = policy(&ledger_key, &witnesses, session, 44);
+
+        let mut tampered = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap_or_else(|error| panic!("WAL mutation open failed: {error}"));
+        tampered
+            .seek(SeekFrom::Start(8))
+            .unwrap_or_else(|error| panic!("WAL seek failed: {error}"));
+        tampered
+            .write_all(&[0xff])
+            .unwrap_or_else(|error| panic!("WAL mutation write failed: {error}"));
+        tampered
+            .sync_all()
+            .unwrap_or_else(|error| panic!("WAL mutation sync failed: {error}"));
+        drop(tampered);
+
+        assert!(matches!(
+            anchor.verify_local_prefix(&journal, &policy),
+            Err(OperationWalAnchorError::Journal(
+                DurableOperationJournalError::CorruptRecord { .. }
+            ))
+        ));
+        drop(journal);
+        cleanup(&path);
     }
 
     #[test]
