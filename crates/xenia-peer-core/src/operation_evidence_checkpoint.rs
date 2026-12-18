@@ -348,9 +348,14 @@ impl OperationJournalCheckpoint {
         signing_key: &SigningKey,
         timestamp_unix_secs: u64,
     ) -> Result<Self, OperationJournalCheckpointError> {
+        if journal.is_poisoned() {
+            return Err(OperationJournalCheckpointError::PoisonedJournal);
+        }
         let head = journal.head_candidate();
         let record_hashes = journal.record_hashes();
-        if head.journal_sequence != record_hashes.len() as u64 {
+        if head.journal_sequence != record_hashes.len() as u64
+            || record_hashes.last().copied().unwrap_or([0; 32]) != head.wal_chain_digest
+        {
             return Err(OperationJournalCheckpointError::JournalHeadMismatch);
         }
         let merkle_root = operation_wal_merkle_root(record_hashes);
@@ -790,6 +795,9 @@ pub enum OperationJournalCheckpointError {
     /// The witness bundle schema is unknown.
     #[error("unsupported operation WAL witness bundle schema: {schema}")]
     UnsupportedWitnessBundleSchema { schema: String },
+    /// The WAL writer was poisoned by a failed append/sync.
+    #[error("cannot checkpoint a poisoned operation WAL writer")]
+    PoisonedJournal,
     /// The checkpoint's host key was malformed.
     #[error("operation WAL checkpoint host public key is malformed")]
     BadHostPublicKey,
@@ -877,6 +885,25 @@ pub fn sign_operation_journal_checkpoint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::m1_session::M1Permission;
+    use crate::operation_evidence::{OperationContext, OperationDirection, OperationId};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn temp_dir() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "xenia-operation-checkpoint-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        fs::create_dir(&path)
+            .unwrap_or_else(|error| panic!("create checkpoint test directory: {error}"));
+        path
+    }
+
+    fn cleanup(path: &Path) {
+        let _ = fs::remove_dir_all(path);
+    }
 
     fn record_hashes(count: usize) -> Vec<[u8; 32]> {
         (0..count)
