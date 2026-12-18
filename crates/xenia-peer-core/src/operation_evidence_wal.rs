@@ -424,6 +424,7 @@ pub struct DurableOperationEvidenceJournal {
     last_operation_sequence: Option<u64>,
     journal_sequence: u64,
     last_record_hash: [u8; 32],
+    record_hashes: Vec<[u8; 32]>,
     last_event_tick: Option<u64>,
     poisoned: bool,
 }
@@ -494,6 +495,7 @@ impl DurableOperationEvidenceJournal {
             last_operation_sequence: None,
             journal_sequence: 0,
             last_record_hash: [0; 32],
+            record_hashes: Vec::new(),
             last_event_tick: None,
             poisoned: false,
         };
@@ -809,6 +811,15 @@ impl DurableOperationEvidenceJournal {
         self.journal_sequence
     }
 
+    /// Read-only ordered record hashes used to construct Merkle checkpoints.
+    ///
+    /// The hashes bind the exact hash-chained WAL records. This exposes only
+    /// fixed-size digests; callers must not treat the resulting Merkle root as
+    /// an authenticated anchor until an independent witness accepts it.
+    pub(crate) fn record_hashes(&self) -> &[[u8; 32]] {
+        &self.record_hashes
+    }
+
     /// Export a payload-free candidate head for an independent anchor service.
     ///
     /// A caller must not treat this local unkeyed digest as a trust anchor until
@@ -997,6 +1008,7 @@ impl DurableOperationEvidenceJournal {
 
         self.journal_sequence = next_sequence;
         self.last_record_hash = record_hash;
+        self.record_hashes.push(record_hash);
         self.last_event_tick = Some(at_ticks);
         Ok(())
     }
@@ -1067,6 +1079,7 @@ impl DurableOperationEvidenceJournal {
             self.verify_record(&record)?;
             self.replay_command(record.body.command)?;
             self.last_record_hash = record.record_hash;
+            self.record_hashes.push(record.record_hash);
             valid_bytes = valid_bytes.saturating_add(4 + record_len as u64);
         }
 
