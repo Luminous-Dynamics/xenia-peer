@@ -8,6 +8,14 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod batch;
+pub use batch::{
+    canonical_batch_plan_input_bytes, plan_batch, BatchAssignment, BatchMetrics, BatchObjective, BatchPlanAlternative,
+    BatchPlacementDecision, BatchPlannerError, BatchUnassignedReason,
+    BatchUnassignedWorkspace, MAX_BATCH_PARETO_ALTERNATIVES, MAX_BATCH_RESOURCES,
+    MAX_BATCH_SEARCH_NODES, MAX_BATCH_WORKSPACES,
+};
+
 /// Pairwise Pareto evaluation is intentionally bounded in v0.1.
 pub const MAX_PARETO_CANDIDATES: usize = 2_048;
 
