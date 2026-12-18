@@ -283,8 +283,8 @@
     {
       "id": "BPL-023",
       "class": "exact-oracle",
-      "name": "24 small deterministic heterogeneous workloads",
-      "expected": "exact DFS matches independent Cartesian oracle for latency-first and pack-first"
+      "name": "24 three-by-three and one four-by-six deterministic batch workloads",
+      "expected": "exact DFS matches independent Cartesian-product oracle for both objective modes across 25 workload instances"
     },
     {
       "id": "BPL-024",
@@ -378,11 +378,6 @@
       "maturity_note": "Gang Scheduling documented beta in v1.37; Topology-Aware Workload Scheduling documented beta in v1.38",
       "direct_performance_comparison": "not yet",
       "xenia_v0_1_parity": "all-or-nothing group feasibility only; no minimum-count gang lifecycle, topology placement, preemption or ResourceClaim integration"
-    },
-    {
-      "name": "Kubernetes Scheduler Framework",
-      "boundary": "Filter/Score/Reserve/Permit/Bind phases with same eligible node snapshots and aggregate resource requests",
-      "direct_performance_comparison": "not yet"
     },
     {
       "name": "Nomad",
