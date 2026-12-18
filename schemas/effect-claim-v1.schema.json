@@ -76,7 +76,7 @@
         "authorityEpoch": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 18446744073709552000
+          "description": "Unsigned 64-bit authority epoch; implementations must reject values outside u64 range during canonical decoding."
         },
         "lane": {
           "enum": [
