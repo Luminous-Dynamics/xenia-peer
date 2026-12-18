@@ -216,8 +216,9 @@ Sources:
 ## Next steps
 
 1. Compile and execute the reference solver and its Cartesian oracle on the pinned Rust 1.96 CI toolchain.
-2. Add reproducible raw-sample batch timing and search-node telemetry.
-3. Publish exact oracle fixtures and output decisions for small batches.
-4. Prototype a heuristic only after the exact baseline is stable; report regret, feasibility and fairness separately.
-5. Integrate a durable reservation coordinator only after provider idempotency and crash semantics are defined.
-6. Connect read-only libvirt inventory and independently verify observation commitments before any lifecycle mutation is considered.
+2. Add topology-domain constraints (rack/zone/NUMA/GPU locality) and compare directly with Kubernetes v1.38 Topology-Aware Scheduling.
+3. Add minimum-count gang semantics and group lifecycle states, comparing with Kubernetes v1.37 Gang Scheduling; keep all-or-nothing as one policy mode.
+4. Add reproducible raw-sample batch timing and search-node telemetry; publish exact oracle fixtures and decisions.
+5. Prototype a heuristic only after the exact baseline is stable; report regret, feasibility, fragmentation and fairness separately.
+6. Integrate a durable reservation coordinator only after provider idempotency and crash semantics are defined.
+7. Connect read-only libvirt inventory and independently verify observation commitments before any lifecycle mutation is considered.
