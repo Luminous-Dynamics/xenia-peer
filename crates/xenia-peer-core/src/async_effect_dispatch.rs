@@ -1598,6 +1598,82 @@ mod tests {
     }
 
     #[test]
+    fn failed_commit_receipt_persistence_keeps_transport_outcome_unknown() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x4E; 32];
+        let operation_id = OperationId([0xE8; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 513).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xD8; 32],
+            )
+            .unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+        let guard = gate
+            .begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                2,
+                [0xD9; 32],
+                3,
+                [0xDA; 32],
+            )
+            .unwrap();
+
+        // The transport owner already returned success, but the WAL append
+        // is rejected before persistence (monotonic clock regression).
+        // The consumed guard's Drop must retain UNKNOWN in memory, while
+        // replay of the durable Attempted prefix must also recover UNKNOWN.
+        assert!(matches!(
+            guard.accepted_by_transport_with_wal(&mut journal, 1, [0xDB; 32]),
+            Err(DurableDispatchOutcomeError::Journal(
+                crate::operation_evidence_wal::DurableOperationJournalError::ClockRegression {
+                    previous: 3,
+                    observed: 1,
+                }
+            ))
+        ));
+        assert!(!journal.is_poisoned());
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Attempted
+        );
+        assert_eq!(gate.snapshot().unwrap().unknown_operations, 1);
+
+        drop(journal);
+        let reopened =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 513).unwrap();
+        assert_eq!(
+            reopened.snapshot(operation_id).unwrap().state,
+            OperationState::Unknown
+        );
+        drop(reopened);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
     fn unknown_outcome_is_synced_before_gate_unknown_resolution() {
         use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
