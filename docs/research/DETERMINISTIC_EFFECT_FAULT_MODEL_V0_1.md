@@ -78,7 +78,8 @@ The initial campaign covers:
 - stable ID with identical versus conflicting context;
 - exact replay of every seeded trace;
 - WAL append failure, sync-before-commit failure and sync-after-commit ambiguity;
-- torn/corrupt journal-tail rejection.
+- torn/corrupt journal-tail rejection;
+- writer-instance substitution, explicit pre-attempt cancellation, and failed NotCommitted compensation.
 
 The model metrics are schedules executed, unique transition edges, time to replay a known counterexample, first violated invariant and model CPU time. These are not production performance metrics. Simulated operations per second must never be compared against Kafka, Temporal, PostgreSQL, QUIC or real effect-owner throughput.
 
@@ -129,6 +130,18 @@ References:
 - Temporal Activity idempotency: https://docs.temporal.io/activity-definition
 - The Update Framework specification: https://theupdateframework.github.io/specification/latest/
 - RFC 9162, Certificate Transparency v2: https://www.rfc-editor.org/rfc/rfc9162
+
+## WAL-backed admission capability model
+
+The deterministic reference model now also covers the opaque admission-capability contract implemented in #560:
+
+- A capability is bound to a specific open journal-writer identity, not just session and operation bytes. A byte-identical second journal instance cannot consume it.
+- An explicit pre-Attempted cancellation releases the capability reservation and returns the same operation to its unattempted state. It does not allocate a replacement OperationId or sequence.
+- If the Attempted record may have become durable but the compensating NotCommitted record cannot be persisted, the gate remains failed closed and no new mutation is admitted until recovery.
+
+These cases are DFX-032 through DFX-034. The existing A3 independent-witness cases remain DFX-026 through DFX-031. All IDs in the manifest are unique.
+
+This model checks the intended state semantics. Production writer-ID binding, WAL sync results, and gate fail-closed behavior remain separately subject to #560 exact-head Rust/CI and later real filesystem/process-failure tests.
 
 ## A3 independent-witness effect boundary
 
