@@ -610,7 +610,13 @@
     "rabbitmq": "Compare broker publisher confirms and consumer acknowledgements; distinguish broker acceptance from consumer processing.",
     "nats_jetstream": "Compare durable stream replay/acknowledgement behavior and redelivery under restart.",
     "postgresql": "Compare durable journal sync and recovery behavior against configured WAL/fsync/synchronous_commit semantics.",
-    "tuf": "Use persisted monotonic checkpoints and freshness/expiry checks as the rollback/freeze-resistance reference."
+    "tuf": "Use persisted monotonic checkpoints and freshness/expiry checks as the rollback/freeze-resistance reference.",
+    "temporal": "Temporal Activities are at-least-once and should be idempotent; the external service enforces the idempotency key. Compare Xenia on the explicit durable Attempted/UNKNOWN boundary and owner-side dedupe/reconciliation, not by claiming stronger semantics when the OS effect has no dedupe API.",
+    "foundationdb": "Use deterministic virtual-time simulation with injected disk/network/machine faults as a long-term model. This Xenia reference model is far smaller; do not compare its coverage or throughput to FoundationDB's whole-cluster simulator.",
+    "jepsen": "Complement deterministic model exploration with real binary nemesis testing and consistency/history checking. Xenia needs real process, filesystem, transport, restart and owner tests after the model lane.",
+    "loom": "Use Loom only for small concurrency primitives with bounded exhaustive schedules; do not run a whole Xenia transport stack inside Loom.",
+    "shuttle": "Use Shuttle as a dev-only randomized concurrency lane with replayable failing schedules; passing campaigns are not proofs because it prioritizes scalability over exhaustive soundness.",
+    "turmoil": "Use Tokio Turmoil as a dev-only virtual-host/network fault layer once the real Tokio transport adapter can swap in simulated sockets; retain actual filesystem and QUIC qualification separately."
   },
   "concurrency_qualification": {
     "loom_exhaustive_model": {
