@@ -40,6 +40,10 @@ pub const OPERATION_WAL_ANCHOR_SCHEMA: &str = "xenia-operation-wal-anchor-v1";
 /// Policy required to authenticate a WAL anchor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperationWalAnchorPolicy {
+    /// Expected authenticated session identity for this WAL.
+    pub session_fingerprint: [u8; 32],
+    /// Expected monotonic clock domain for this WAL.
+    pub clock_domain: u64,
     /// Expected Ed25519 key that signs the ledger checkpoint.
     pub ledger_public_key: [u8; 32],
     /// Independent witness keys accepted for this WAL/session trust domain.
@@ -147,6 +151,12 @@ impl OperationWalAnchor {
             return Err(OperationWalAnchorError::UnsupportedSchema {
                 schema: self.schema.clone(),
             });
+        }
+        if self.head.session_fingerprint != policy.session_fingerprint {
+            return Err(OperationWalAnchorError::SessionIdentityChanged);
+        }
+        if self.head.clock_domain != policy.clock_domain {
+            return Err(OperationWalAnchorError::ClockDomainChanged);
         }
         let checkpoint = &self.witness_bundle.checkpoint;
         if checkpoint.entry_count != self.head.journal_sequence
@@ -362,8 +372,15 @@ mod tests {
         }
     }
 
-    fn policy(ledger: &SigningKey, witnesses: &[SigningKey]) -> OperationWalAnchorPolicy {
+    fn policy(
+        ledger: &SigningKey,
+        witnesses: &[SigningKey],
+        session_fingerprint: [u8; 32],
+        clock_domain: u64,
+    ) -> OperationWalAnchorPolicy {
         OperationWalAnchorPolicy {
+            session_fingerprint,
+            clock_domain,
             ledger_public_key: ledger.verifying_key().to_bytes(),
             trusted_witness_keys: witnesses
                 .iter()
@@ -416,7 +433,7 @@ mod tests {
             .admit(OperationId([1; 16]), 1, context(session), 1, [21; 32])
             .unwrap_or_else(|error| panic!("admit failed: {error:?}"));
         let anchor = signed_anchor(journal.head_candidate(), &ledger_key, &witnesses, 100);
-        let policy = policy(&ledger_key, &witnesses);
+        let policy = policy(&ledger_key, &witnesses, session, 44);
         anchor
             .verify(&policy, 110)
             .unwrap_or_else(|error| panic!("anchor verify failed: {error:?}"));
@@ -472,7 +489,7 @@ mod tests {
         drop(truncated);
 
         let restored = make_journal(&path, session);
-        let policy = policy(&ledger_key, &witnesses);
+        let policy = policy(&ledger_key, &witnesses, session, 44);
         anchor
             .verify(&policy, 110)
             .unwrap_or_else(|error| panic!("retained anchor invalid: {error:?}"));
@@ -508,7 +525,7 @@ mod tests {
             .mark_committed(OperationId([4; 16]), 3, [53; 32])
             .unwrap();
         let candidate = signed_anchor(journal.head_candidate(), &ledger_key, &witnesses, 110);
-        let policy = policy(&ledger_key, &witnesses);
+        let policy = policy(&ledger_key, &witnesses, session, 44);
         previous
             .verify_successor_against_journal(&candidate, &journal, &policy, 120)
             .unwrap_or_else(|error| panic!("successor verification failed: {error:?}"));
@@ -544,7 +561,7 @@ mod tests {
             last_operation_sequence: None,
         };
         let anchor = signed_anchor(empty, &ledger_key, &witnesses, 100);
-        let policy = policy(&ledger_key, &witnesses);
+        let policy = policy(&ledger_key, &witnesses, session, 44);
         assert!(matches!(
             anchor.verify(&policy, 2_000),
             Err(OperationWalAnchorError::Continuity(
@@ -590,7 +607,7 @@ mod tests {
             SigningKey::from_bytes(&[72; 32]),
             SigningKey::from_bytes(&[73; 32]),
         ];
-        let policy = policy(&ledger_key, &witnesses);
+        let policy = policy(&ledger_key, &witnesses, session, 44);
         let base = DurableOperationJournalHead {
             session_fingerprint: [7; 32],
             clock_domain: 44,
