@@ -591,10 +591,6 @@ pub struct TransportDispatchGate {
 }
 
 impl TransportDispatchGate {
-    /// Test-only constructor for isolated state-machine tests. Production
-    /// sessions, including brand-new empty journals, must be created from a
-    /// one-time VerifiedOperationJournalProjection.
-    #[cfg(test)]
     /// Empty-gate constructor for isolated unit tests only. Production gates,
     /// including new sessions, must be created from a complete verified WAL
     /// projection so no prior UNKNOWN operation can be omitted.
