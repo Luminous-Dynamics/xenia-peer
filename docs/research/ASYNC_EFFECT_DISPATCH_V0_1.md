@@ -178,7 +178,22 @@ The composition branch introduces two opaque, non-deserializable values minted b
 
 The raw `DispatchRequest` prepare and manually constructed recovery projection are now test-only APIs. Production code must use `prepare_after_verified_admission` and `restore_from_verified_projection`. The gate still does not authorize: callers must perform fresh consent/authority/policy/resource checks, and exact authority epoch equality is enforced by the gate. Before preparing, the gate asks the same live journal to revalidate the capability: the complete current snapshot must still equal the minted Admitted snapshot, and the original AuthorizationAdmitted event sequence/hash/context must still be present. A token minted before the WAL advances to Attempted/UNKNOWN is therefore unusable; unrelated journal appends do not invalidate it. Separately minted capabilities for one still-Admitted operation still cannot create two permits because the gate's one-shot table is keyed by the canonical OperationId. The local WAL head is not an external anti-rollback witness.
 
-The canonical identity contract is tracked by #556; full WAL-to-gate startup integration and effect-owner wiring remain under #554/#545. This branch composes the source APIs and adds tests; it does not claim the live Xenia senders are already wired.
+The durable dispatch API now enforces the complete local A2 ordering boundary:
+
+1. `prepare_after_verified_admission(&mut journal, token)` revalidates and consumes the same WAL-backed OperationId.
+2. `begin_dispatch_after_durable_attempt` checks the permit belongs to this gate and checks the exact WAL row (OperationId, operation sequence, session, lane, direction, authority epoch and context digest) while it is still Admitted.
+3. Only after that binding check does it append and sync `EffectAttempted`.
+4. It then takes the local `begin_dispatch` linearization point immediately before the transport future is invoked.
+5. If revoke/gate rejection wins after Attempted sync, the API durably records `NotCommitted` before returning. If that compensating write fails, the journal is not safe for further mutations.
+6. A dispatched guard must persist its terminal owner result before retiring the in-memory in-flight barrier:
+   - `accepted_by_transport_with_wal` is valid only when the transport adapter itself is the operation's declared owner and local API acceptance is its defined commit point. The WAL `Committed` event then proves only that local boundary, never peer receipt or application processing.
+   - `not_committed_with_wal` requires definitive owner proof that the local commit point was not crossed.
+   - `mark_unknown_with_wal` persists ambiguity. On WAL write failure, dropping the unresolved guard leaves the in-memory gate UNKNOWN; reopening an Attempted-only WAL also recovers UNKNOWN.
+7. Raw `begin_dispatch`, raw accepted/unknown guard resolution and `TransportDispatchGate::new` are test-only APIs. Production code must use the WAL-backed start/outcome methods.
+
+The gate never holds its mutex across network I/O or `.await`. The WAL sync is before the transport call and terminal outcome sync is after the local owner result. A crash after Attempted and before durable outcome intentionally recovers UNKNOWN. This remains separate from peer-receipt and application-observation claims.
+
+The canonical identity contract is tracked by #556; startup and live effect-owner integration remain under #554/#545. This branch composes the source APIs and tests; it does not claim live Xenia senders are already wired.
 
 ## Next integration gates
 
