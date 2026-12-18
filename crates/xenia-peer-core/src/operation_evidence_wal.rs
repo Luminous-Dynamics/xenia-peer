@@ -517,6 +517,8 @@ pub struct DurableOperationEvidenceJournal {
     last_record_hash: [u8; 32],
     last_event_tick: Option<u64>,
     poisoned: bool,
+    #[cfg(test)]
+    fail_after_appends_for_test: Option<usize>,
 }
 
 impl fmt::Debug for DurableOperationEvidenceJournal {
@@ -590,6 +592,8 @@ impl DurableOperationEvidenceJournal {
             last_record_hash: [0; 32],
             last_event_tick: None,
             poisoned: false,
+            #[cfg(test)]
+            fail_after_appends_for_test: None,
         };
         if !path_existed {
             sync_parent_directory(&journal.path)?;
@@ -1143,6 +1147,13 @@ impl DurableOperationEvidenceJournal {
         }
     }
 
+    /// Inject a WAL append/sync failure after the given number of successful
+    /// append commands. Test-only nemesis hook; never compiled in production.
+    #[cfg(test)]
+    pub(crate) fn fail_wal_append_after_for_test(&mut self, successful_appends: usize) {
+        self.fail_after_appends_for_test = Some(successful_appends);
+    }
+
     /// Whether a failed append has poisoned this in-process writer.
     pub fn is_poisoned(&self) -> bool {
         self.poisoned
@@ -1302,6 +1313,19 @@ impl DurableOperationEvidenceJournal {
             .ok_or(DurableOperationJournalError::CapacityFull)?;
         if next_file_len > MAX_OPERATION_WAL_BYTES {
             return Err(DurableOperationJournalError::CapacityFull);
+        }
+
+        #[cfg(test)]
+        if let Some(remaining) = self.fail_after_appends_for_test.as_mut() {
+            if *remaining == 0 {
+                self.fail_after_appends_for_test = None;
+                self.poisoned = true;
+                return Err(DurableOperationJournalError::Io(io::Error::new(
+                    io::ErrorKind::Other,
+                    "injected WAL append/sync failure",
+                )));
+            }
+            *remaining -= 1;
         }
 
         let append_result = (|| -> io::Result<()> {
