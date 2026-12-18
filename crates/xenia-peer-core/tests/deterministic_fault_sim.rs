@@ -1073,6 +1073,7 @@ struct ModelAdmissionCapability {
     authority_epoch: u64,
     context_digest: [u8; 32],
     admission_event_sequence: u64,
+    journal_instance_id: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1100,20 +1101,30 @@ enum ModelCapabilityError {
     StaleAuthority,
     DuplicatePermit,
     NonMonotonicAuthority,
+    WriterInstanceMismatch,
+    GateFailedClosed,
 }
 
 #[derive(Default)]
 struct ModelCapabilityJournal {
     active_authority_epoch: u64,
     next_event_sequence: u64,
+    journal_instance_id: u64,
+    failed_closed: bool,
     operations: BTreeMap<OperationId, ModelCapabilityOperation>,
 }
 
 impl ModelCapabilityJournal {
     fn new(active_authority_epoch: u64) -> Self {
+        Self::new_with_instance(active_authority_epoch, 0)
+    }
+
+    fn new_with_instance(active_authority_epoch: u64, journal_instance_id: u64) -> Self {
         Self {
             active_authority_epoch,
             next_event_sequence: 1,
+            journal_instance_id,
+            failed_closed: false,
             operations: BTreeMap::new(),
         }
     }
@@ -1172,6 +1183,7 @@ impl ModelCapabilityJournal {
             authority_epoch: operation.authority_epoch,
             context_digest: operation.context_digest,
             admission_event_sequence: operation.admission_event_sequence,
+            journal_instance_id: self.journal_instance_id,
         })
     }
 
@@ -1200,6 +1212,23 @@ impl ModelCapabilityJournal {
         &mut self,
         capability: ModelAdmissionCapability,
     ) -> Result<(), ModelCapabilityError> {
+        self.prepare_with_writer(capability, self.journal_instance_id)
+    }
+
+    fn prepare_with_writer(
+        &mut self,
+        capability: ModelAdmissionCapability,
+        presented_journal_instance_id: u64,
+    ) -> Result<(), ModelCapabilityError> {
+        if self.failed_closed {
+            return Err(ModelCapabilityError::GateFailedClosed);
+        }
+        if presented_journal_instance_id != self.journal_instance_id
+            || capability.journal_instance_id != self.journal_instance_id
+        {
+            return Err(ModelCapabilityError::WriterInstanceMismatch);
+        }
+        let active_authority_epoch = self.active_authority_epoch;
         let operation = self
             .operations
             .get_mut(&capability.operation_id)
@@ -1211,7 +1240,7 @@ impl ModelCapabilityJournal {
         {
             return Err(ModelCapabilityError::StaleAdmission);
         }
-        if capability.authority_epoch != self.active_authority_epoch {
+        if capability.authority_epoch != active_authority_epoch {
             return Err(ModelCapabilityError::StaleAuthority);
         }
         if operation.permit_issued {
@@ -1219,6 +1248,34 @@ impl ModelCapabilityJournal {
         }
         operation.permit_issued = true;
         Ok(())
+    }
+
+    fn cancel_prepared(
+        &mut self,
+        capability: ModelAdmissionCapability,
+    ) -> Result<(), ModelCapabilityError> {
+        if self.failed_closed
+            || capability.journal_instance_id != self.journal_instance_id
+        {
+            return Err(ModelCapabilityError::GateFailedClosed);
+        }
+        let operation = self
+            .operations
+            .get_mut(&capability.operation_id)
+            .ok_or(ModelCapabilityError::UnknownOperation)?;
+        if operation.state != ModelCapabilityState::Admitted
+            || operation.authority_epoch != capability.authority_epoch
+            || operation.context_digest != capability.context_digest
+            || operation.admission_event_sequence != capability.admission_event_sequence
+        {
+            return Err(ModelCapabilityError::StaleAdmission);
+        }
+        operation.permit_issued = false;
+        Ok(())
+    }
+
+    fn fail_not_committed_compensation(&mut self) {
+        self.failed_closed = true;
     }
 
     fn revoke(&mut self, next_authority_epoch: u64) -> Result<(), ModelCapabilityError> {
@@ -1273,6 +1330,58 @@ fn two_capabilities_for_one_operation_still_produce_one_permit() {
     assert_eq!(
         journal.prepare(second),
         Err(ModelCapabilityError::DuplicatePermit)
+    );
+}
+
+#[test]
+fn byte_identical_copied_journal_cannot_consume_foreign_admission_capability() {
+    let operation_id = OperationId(0xC006);
+    let mut original = ModelCapabilityJournal::new_with_instance(7, 101);
+    let mut copied = ModelCapabilityJournal::new_with_instance(7, 202);
+    original.admit(operation_id, 7, [0xA6; 32]).unwrap();
+    copied.admit(operation_id, 7, [0xA6; 32]).unwrap();
+    let capability = original.verified_admission(operation_id).unwrap();
+
+    assert_eq!(
+        copied.prepare_with_writer(capability, copied.journal_instance_id),
+        Err(ModelCapabilityError::WriterInstanceMismatch)
+    );
+}
+
+#[test]
+fn explicit_pre_attempt_cancel_releases_same_operation_for_reprepare() {
+    let operation_id = OperationId(0xC007);
+    let mut journal = ModelCapabilityJournal::new_with_instance(7, 303);
+    journal.admit(operation_id, 7, [0xA7; 32]).unwrap();
+    let first = journal.verified_admission(operation_id).unwrap();
+
+    assert!(journal.prepare(first).is_ok());
+    journal.cancel_prepared(first).unwrap();
+
+    let second = journal.verified_admission(operation_id).unwrap();
+    assert_eq!(first.operation_id, second.operation_id);
+    assert_eq!(first.admission_event_sequence, second.admission_event_sequence);
+    assert!(journal.prepare(second).is_ok());
+}
+
+#[test]
+fn failed_not_committed_compensation_blocks_gate_until_recovery() {
+    let operation_id = OperationId(0xC008);
+    let other_id = OperationId(0xC009);
+    let mut journal = ModelCapabilityJournal::new_with_instance(7, 404);
+    journal.admit(operation_id, 7, [0xA8; 32]).unwrap();
+    let capability = journal.verified_admission(operation_id).unwrap();
+    assert!(journal.prepare(capability).is_ok());
+
+    journal.fail_not_committed_compensation();
+
+    assert_eq!(
+        journal.admit(other_id, 7, [0xA9; 32]),
+        Err(ModelCapabilityError::GateFailedClosed)
+    );
+    assert_eq!(
+        journal.prepare(capability),
+        Err(ModelCapabilityError::GateFailedClosed)
     );
 }
 
