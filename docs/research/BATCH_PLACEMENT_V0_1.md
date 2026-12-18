@@ -138,6 +138,20 @@ cargo run --release -p xenia-workspace-model --example batch_placement_bench -- 
 
 The harness runs latency-first and pack-first, with one warm-up per size/objective pair. Each sample records elapsed nanoseconds, search-node count, assignment count, active-resource count, aggregate latency, or an explicit `search_bound` / `planner_error` outcome. It measures the in-memory exact solver only; it excludes provider discovery, reservations, VM lifecycle, network calls and workflow readiness. The harness is authored but not executed; no sample or p95 result is claimed.
 
+## Current Kubernetes parity boundary
+
+Kubernetes' 2026 workload-aware scheduling work is an important baseline. Its current documentation describes Gang Scheduling as beta in v1.37 and Topology-Aware Workload Scheduling as beta in v1.38. The v1.37 release announcement also describes Workload/PodGroup APIs, shared DRA ResourceClaims for PodGroups, Workload-Aware Preemption, and CompositePodGroup support for multi-level topology constraints.
+
+Xenia v0.1 currently matches only a narrow subset: bounded all-or-nothing feasibility across a set of independent workspace requests and shared CPU/memory/GPU capacity. It does **not** implement:
+- minimum-count gang semantics;
+- PodGroup-like lifecycle or preemption;
+- topology placement domains, NUMA/rack/zone affinity or co-location;
+- shared DRA-style claims;
+- distributed reservation or bind cycles;
+- priority/fairness queues.
+
+Do not describe the all-or-nothing batch plan as novel relative to Kubernetes. The intended differentiation is a small, provider-neutral, replayable plan with canonical input preimages and explicit evidence/UNKNOWN boundaries, not a broader scheduler feature set. Topology, group lifecycle, fairness and reserve/bind integration are next-stage work.
+
 ## Correctness invariants
 
 - Hard tenant, region, security-domain, capability, health, freshness, resource-capacity and required latency constraints are enforced before global assignment.
@@ -183,7 +197,7 @@ Do not calculate a single unweighted "scheduler quality" score. Zero oversubscri
 
 | System | Relevant mature concept | Matched Xenia comparison |
 |---|---|---|
-| Kubernetes Scheduler Framework | Filter, Score, Reserve, Permit, Bind | Separate per-node feasibility from global assignment and later binding |
+| Kubernetes Scheduler Framework + Workload APIs | Filter, Score, Reserve, Permit, Bind; Gang Scheduling (beta in v1.37); Topology-Aware Workload Scheduling (beta in v1.38) | Compare all-or-nothing group feasibility, shared capacity and topology-scoped placement; do not claim group scheduling novelty |
 | Nomad | Feasibility, bin-pack, affinity/spread, plan queue conflicts | Compare resource packing, placement conflict handling and replan churn |
 | OpenStack Placement | Resource-provider inventories, traits, allocation candidates/claims | Compare provider/resource identity, aggregate capacity and allocation claim semantics |
 | Karpenter | Node provisioning/consolidation, scheduling constraints and disruption budgets | Compare scale-out/consolidation decisions only after Xenia has a provider lifecycle adapter |
