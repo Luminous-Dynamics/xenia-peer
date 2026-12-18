@@ -646,5 +646,94 @@
     "automatic_migration",
     "production_readiness_claim",
     "sota_superiority_claim"
+  ],
+  "reference_model": {
+    "status": "authored_not_compiled_or_executed",
+    "source": "crates/xenia-workspace-model/tests/quality_evidence_contract.rs",
+    "test_count": 27,
+    "production_api_changes": false,
+    "third_party_dependencies": false,
+    "synthetic_seams": [
+      "source_authenticated boolean",
+      "raw trace digest fixture string"
+    ],
+    "checked_bindings": [
+      "profile id/version",
+      "provider/resource id",
+      "inventory generation",
+      "client/host class",
+      "codec",
+      "Xenia build SHA",
+      "network path",
+      "resolution/FPS/quality condition",
+      "observation freshness",
+      "source authentication fixture",
+      "raw trace digest shape",
+      "instrument calibration id/uncertainty"
+    ],
+    "metric_contracts": {
+      "InputToPhotonP95Us": {
+        "instrument": [
+          "Photodiode",
+          "CalibratedHighSpeedCamera"
+        ],
+        "clock": "ExternalCommonClock"
+      },
+      "CorrectFeedbackP95Ms": {
+        "instrument": [
+          "SyntheticApplicationOracle"
+        ],
+        "clock": "BoundedSynchronized"
+      },
+      "CriticalRegionVersionLag": {
+        "instrument": [
+          "RegionVersionOracle"
+        ],
+        "clock": "LogicalVersion"
+      },
+      "AudioUnderrunPpm": {
+        "instrument": [
+          "AudioPlaybackOracle"
+        ],
+        "clock": "EndpointMonotonic"
+      },
+      "ControlP99Ms": {
+        "instrument": [
+          "ControlTraceOracle"
+        ],
+        "clock": "EndpointMonotonic"
+      }
+    },
+    "decision_rules": [
+      "hard SLO breach on matching qualified evidence => REJECTED",
+      "missing/stale/future/under-sampled/duplicate/mismatched/uncalibrated => INDETERMINATE",
+      "invalid context cannot be used to claim a hard SLO breach",
+      "no source cryptographic verification is implemented"
+    ]
+  },
+  "test_coverage": [
+    "fully bound fresh qualified candidate",
+    "hard SLO breach",
+    "profile version mismatch",
+    "client-to-host path mismatch",
+    "host/codec/build mismatch",
+    "inventory generation mismatch",
+    "stale/future observation",
+    "unauthenticated source/invalid digest",
+    "missing/duplicate/unexpected metric",
+    "under-sampled tail claim",
+    "compositor callback rejection as photon measurement",
+    "cross-host clock-domain rejection",
+    "synchronized-clock error bound",
+    "wrong application oracle",
+    "region version clock semantics",
+    "input-order determinism",
+    "missing instrument calibration",
+    "calibration uncertainty bound",
+    "calibrated high-speed camera acceptance",
+    "resolution/FPS/quality-condition binding",
+    "provider/resource/client identity binding",
+    "hard SLO breach precedence over unrelated missing metric",
+    "mismatched context cannot create false rejection"
   ]
 }
