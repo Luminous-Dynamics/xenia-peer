@@ -653,6 +653,40 @@ impl DurableOperationEvidenceJournal {
         }
     }
 
+    /// Validate that a prepared dispatch request is bound to this exact
+    /// WAL admission before the durable Attempted barrier is written.
+    ///
+    /// This prevents a permit from another gate/journal, or a request with a
+    /// substituted sequence/lane/direction/authority/context, from advancing a
+    /// different WAL operation merely because the OperationId bytes collide.
+    pub fn validate_dispatch_binding(
+        &self,
+        operation_id: OperationId,
+        operation_sequence: u64,
+        session_fingerprint: [u8; 32],
+        lane: M1Permission,
+        direction: OperationDirection,
+        authority_epoch: u64,
+        context_digest: [u8; 32],
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if !self.ledger.verify_chain() || session_fingerprint != self.session_fingerprint {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        let snapshot = self.ledger.snapshot(operation_id)?;
+        if snapshot.state != OperationState::Admitted
+            || snapshot.operation_sequence != operation_sequence
+            || snapshot.context.session_fingerprint != session_fingerprint
+            || snapshot.context.lane != lane
+            || snapshot.context.direction != direction
+            || snapshot.context.authority_epoch != Some(authority_epoch)
+            || snapshot.context.digest() != context_digest
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        Ok(())
+    }
+
     /// Durably record that the effect-owning subsystem is about to be invoked.
     /// The caller must invoke no external effect unless this method succeeds.
     pub fn mark_attempted(
