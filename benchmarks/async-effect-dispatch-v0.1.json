@@ -515,6 +515,18 @@
         "gate_phase_becomes_failed_closed",
         "journal_requires_reopen_and_recovery"
       ]
+    },
+    {
+      "id": "AED-051",
+      "name": "transport-accepted-but-commit-receipt-persistence-fails",
+      "expected": "UnknownNoAutomaticRetry",
+      "assert": [
+        "transport_adapter_may_have_accepted_effect",
+        "committed_receipt_append_rejected_before_durable_write",
+        "in_memory_dispatch_guard_drop_sets_unknown",
+        "wal_reopen_recovers_durable_attempted_prefix_as_unknown",
+        "no_accepted_or_application_observation_claim"
+      ]
     }
   ],
   "benchmark_matrix": {
