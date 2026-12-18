@@ -89,7 +89,7 @@ Minimize:
 5. aggregate preferred-provider rank;
 6. maximize residual headroom.
 
-Soft preferences break ties after the declared primary objective. They never override hard constraints.
+Soft preferences break ties after the declared primary objective. They never override hard constraints. Preferred-region and preferred-provider ranks are retained on each assignment and reported as separate aggregate metrics.
 
 ### Pareto frontier
 
@@ -127,6 +127,16 @@ This is not a proof of global optimality beyond the published bounds. It is a cr
 The intent self-commitment is excluded from the intent's own preimage, so the caller can compute the commitment first and attach it before `plan_batch` runtime admission. Duplicate intent IDs and provider/resource identities fail closed.
 
 The byte encoder does not hash, sign, verify, normalize Unicode, authenticate timestamps, verify provider truth, or implement a cross-language canonicalization standard. Those are separate future work.
+
+## Raw-sample harness
+
+The example `crates/xenia-workspace-model/examples/batch_placement_bench.rs` emits one CSV row per measured run. Default command:
+
+```sh
+cargo run --release -p xenia-workspace-model --example batch_placement_bench -- --workspace-sizes 1,2,4,6 --resource-sizes 2,4,6,12 --iterations 5
+```
+
+The harness runs latency-first and pack-first, with one warm-up per size/objective pair. Each sample records elapsed nanoseconds, search-node count, assignment count, active-resource count, aggregate latency, or an explicit `search_bound` / `planner_error` outcome. It measures the in-memory exact solver only; it excludes provider discovery, reservations, VM lifecycle, network calls and workflow readiness. The harness is authored but not executed; no sample or p95 result is claimed.
 
 ## Correctness invariants
 
