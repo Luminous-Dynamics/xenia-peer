@@ -465,6 +465,26 @@ struct DispatchInner {
     reconciled_total: usize,
 }
 
+/// Failure to cross the durable Attempted barrier and local dispatch gate.
+#[derive(Debug)]
+pub enum DurableDispatchStartError {
+    /// The not-committed record must be ordered after the Attempted record.
+    InvalidTickOrder,
+    /// The durable WAL could not record or validate the Attempted boundary.
+    Journal(crate::operation_evidence_wal::DurableOperationJournalError),
+    /// The local gate rejected dispatch after the Attempted record was durable.
+    Gate(DispatchGateError),
+    /// The gate rejected dispatch and the definitive not-committed record could
+    /// not be persisted. The journal must be treated as unhealthy and no new
+    /// protected effects may be admitted.
+    NotCommittedPersistence {
+        /// The local gate rejection.
+        gate_error: DispatchGateError,
+        /// The failed WAL persistence operation.
+        journal_error: crate::operation_evidence_wal::DurableOperationJournalError,
+    },
+}
+
 /// Non-blocking local state machine for async transport dispatch admission.
 ///
 /// All external authorization, consent, scope, freshness and resource checks
@@ -794,13 +814,63 @@ impl TransportDispatchGate {
         })
     }
 
-    /// Linearize one async send immediately before invoking the transport
-    /// future. The returned guard owns the in-flight operation.
+    /// Persist and sync the Attempted barrier before crossing the local
+    /// dispatch linearization point. Production callers must use this method
+    /// instead of calling the gate without a durable WAL Attempted record.
     ///
-    /// The caller must not insert an unbounded delay between this call and
-    /// invoking the transport API. The send future is awaited without holding
-    /// this gate's mutex. Dropping the returned guard records UNKNOWN.
+    /// If revocation or another gate condition wins after the Attempted sync
+    /// but before dispatch admission, this method records a definitive
+    /// NotCommitted result before returning. If that compensating WAL write
+    /// fails, the journal is poisoned/unhealthy and callers must stop all new
+    /// protected effects. A process crash after Attempted but before this
+    /// method returns is recovered as UNKNOWN by journal replay.
+    pub fn begin_dispatch_after_durable_attempt(
+        &self,
+        journal: &mut DurableOperationEvidenceJournal,
+        permit: DispatchPermit,
+        attempted_at_ticks: u64,
+        attempted_evidence_digest: [u8; 32],
+        not_committed_at_ticks: u64,
+        not_committed_evidence_digest: [u8; 32],
+    ) -> Result<DispatchGuard, DurableDispatchStartError> {
+        if not_committed_at_ticks <= attempted_at_ticks {
+            return Err(DurableDispatchStartError::InvalidTickOrder);
+        }
+        let operation_id = permit.request.operation_id;
+        journal
+            .mark_attempted(operation_id, attempted_at_ticks, attempted_evidence_digest)
+            .map_err(DurableDispatchStartError::Journal)?;
+
+        match self.begin_dispatch_inner(permit) {
+            Ok(guard) => Ok(guard),
+            Err(gate_error) => match journal.mark_not_committed(
+                operation_id,
+                not_committed_at_ticks,
+                not_committed_evidence_digest,
+            ) {
+                Ok(_) => Err(DurableDispatchStartError::Gate(gate_error)),
+                Err(journal_error) => {
+                    Err(DurableDispatchStartError::NotCommittedPersistence {
+                        gate_error,
+                        journal_error,
+                    })
+                }
+            },
+        }
+    }
+
+    /// Test-only local gate transition. Production dispatch must use
+    /// begin_dispatch_after_durable_attempt so the WAL Attempted barrier is
+    /// synced before the gate admits the transport invocation.
+    #[cfg(test)]
     pub fn begin_dispatch(
+        &self,
+        permit: DispatchPermit,
+    ) -> Result<DispatchGuard, DispatchGateError> {
+        self.begin_dispatch_inner(permit)
+    }
+
+    fn begin_dispatch_inner(
         &self,
         mut permit: DispatchPermit,
     ) -> Result<DispatchGuard, DispatchGateError> {
@@ -1167,6 +1237,176 @@ mod tests {
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }
+    }
+
+    #[test]
+    fn durable_attempt_is_synced_before_dispatch_guard_is_returned() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x47; 32];
+        let operation_id = OperationId([0xE1; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 506).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0x91; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+
+        let guard = gate
+            .begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                2,
+                [0x92; 32],
+                3,
+                [0x93; 32],
+            )
+            .unwrap();
+
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Attempted
+        );
+        assert_eq!(gate.snapshot().unwrap().in_flight_operations, 1);
+        let _receipt = guard.accepted_by_transport([0x94; 32]).unwrap();
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn revoke_winning_after_attempt_sync_persists_not_committed() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x48; 32];
+        let operation_id = OperationId([0xE2; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 507).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xA1; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+        gate.revoke(8, [0xA2; 32]).unwrap();
+
+        let result = gate.begin_dispatch_after_durable_attempt(
+            &mut journal,
+            permit,
+            2,
+            [0xA3; 32],
+            3,
+            [0xA4; 32],
+        );
+        assert!(matches!(
+            result,
+            Err(DurableDispatchStartError::Gate(DispatchGateError::Revoked))
+        ));
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::NotCommitted
+        );
+        assert_eq!(gate.snapshot().unwrap().in_flight_operations, 0);
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn invalid_tick_order_rejects_before_wal_attempt_or_dispatch() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x49; 32];
+        let operation_id = OperationId([0xE3; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 508).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xB1; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+
+        assert!(matches!(
+            gate.begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                4,
+                [0xB2; 32],
+                4,
+                [0xB3; 32],
+            ),
+            Err(DurableDispatchStartError::InvalidTickOrder)
+        ));
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Admitted
+        );
+
+        drop(journal);
+        cleanup_wal_path(&path);
     }
 
     #[test]
