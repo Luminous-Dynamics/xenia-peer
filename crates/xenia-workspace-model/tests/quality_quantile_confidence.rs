@@ -294,10 +294,11 @@ fn p99_at_99_percent_confidence_requires_more_than_the_95_percent_minimum() {
 }
 
 #[test]
-fn skewed_tail_sample_keeps_extreme_observations() {
+fn isolated_maximum_does_not_masquerade_as_the_p99_point_estimate() {
     let mut samples: Vec<u64> = (0..1_000).map(|n| n as u64).collect();
     samples[999] = 1_000_000;
     let result = exact_quantile_interval(&samples, 9_900, 9_500).unwrap();
-    assert_eq!(result.upper, 1_000_000);
+    assert_eq!(result.estimate, 989);
+    assert_eq!(result.upper, 996);
     assert!(result.achieved_confidence >= 0.95);
 }
