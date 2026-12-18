@@ -969,7 +969,9 @@ impl TransportDispatchGate {
                 DispatchGateError::OperationNotInFlight,
             ));
         }
-        if let Err(error) = journal.release_unattempted_dispatch_capability(permit.request.operation_id) {
+        if let Err(error) =
+            journal.release_unattempted_dispatch_capability(permit.request.operation_id)
+        {
             inner.phase = GatePhase::FailedClosed;
             return Err(DurableDispatchCancelError::Journal(error));
         }
