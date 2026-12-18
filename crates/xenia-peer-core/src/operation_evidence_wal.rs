@@ -70,6 +70,10 @@ pub enum DurableOperationJournalError {
     },
     /// The journal sequence counter is exhausted.
     SequenceExhausted,
+    /// A WAL admission capability was already consumed by a dispatch gate.
+    DispatchCapabilityConsumed,
+    /// A verified recovery projection has already been issued by this journal instance.
+    RecoveryProjectionAlreadyIssued,
     /// A previously durable WAL command disagreed with the in-memory state model.
     ReplayDivergence,
     /// A write/sync failed; the journal is poisoned and must be reopened.
@@ -102,6 +106,12 @@ impl fmt::Display for DurableOperationJournalError {
                 "operation WAL clock regressed from {previous} to {observed}"
             ),
             Self::SequenceExhausted => write!(f, "operation WAL sequence is exhausted"),
+            Self::DispatchCapabilityConsumed => {
+                write!(f, "WAL admission capability was already consumed")
+            }
+            Self::RecoveryProjectionAlreadyIssued => {
+                write!(f, "verified WAL recovery projection was already issued")
+            }
             Self::ReplayDivergence => {
                 write!(
                     f,
@@ -400,6 +410,84 @@ pub struct DurableOperationJournalHead {
     pub last_operation_sequence: Option<u64>,
 }
 
+/// Opaque dispatch capability minted only from a durable, verified admission.
+///
+/// This type deliberately has no public constructor, `Clone`, `Copy`, or
+/// deserialization implementation. A caller obtains it from
+/// `DurableOperationEvidenceJournal::verified_admission` only after the
+/// journal's current operation chain is verified and the exact operation is
+/// still in the Admitted state. It carries the WAL's original OperationId;
+/// no second dispatch ID is derived or substituted.
+#[derive(Debug)]
+pub struct VerifiedAdmittedOperation {
+    snapshot: OperationSnapshot,
+    journal_head: DurableOperationJournalHead,
+    journal_instance_id: [u8; 16],
+    admission_event_sequence: u64,
+    admission_event_hash: [u8; 32],
+}
+
+impl VerifiedAdmittedOperation {
+    /// Return the exact payload-free snapshot admitted by the WAL.
+    pub fn snapshot(&self) -> OperationSnapshot {
+        self.snapshot
+    }
+
+    /// Return the local verified WAL head at the time this capability was
+    /// minted. This is not an external rollback-resistant witness.
+    pub fn journal_head(&self) -> DurableOperationJournalHead {
+        self.journal_head
+    }
+
+    /// Opaque identity of this open journal writer instance. It changes after
+    /// close/reopen and binds a live permit to the exact writer that minted it.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
+    }
+}
+
+/// Opaque, complete projection of a fully verified operation journal.
+///
+/// This is constructed only by `verified_projection()` after integrity
+/// verification. It preserves the WAL's OperationIds and operation-sequence
+/// high-water mark. It is not a dispatch permit and does not replace fresh
+/// authorization against the current authority epoch.
+#[derive(Debug)]
+pub struct VerifiedOperationJournalProjection {
+    session_fingerprint: [u8; 32],
+    journal_head: DurableOperationJournalHead,
+    journal_instance_id: [u8; 16],
+    snapshots: Vec<OperationSnapshot>,
+    events: Vec<OperationEvidenceEvent>,
+}
+
+impl VerifiedOperationJournalProjection {
+    /// Authenticated session fingerprint bound to this journal.
+    pub fn session_fingerprint(&self) -> [u8; 32] {
+        self.session_fingerprint
+    }
+
+    /// Fully verified local WAL head; not an independent witness receipt.
+    pub fn journal_head(&self) -> DurableOperationJournalHead {
+        self.journal_head
+    }
+
+    /// Opaque process-local identity of the writer that created this projection.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
+    }
+
+    /// All payload-free operation snapshots, ordered by operation sequence.
+    pub fn snapshots(&self) -> &[OperationSnapshot] {
+        &self.snapshots
+    }
+
+    /// Fully verified payload-free WAL events, ordered by journal sequence.
+    pub fn events(&self) -> &[OperationEvidenceEvent] {
+        &self.events
+    }
+}
+
 /// A durable, single-writer operation journal backed by a framed binary WAL.
 ///
 /// A successful `admit` or `mark_attempted` call returns only after
@@ -414,6 +502,7 @@ pub struct DurableOperationJournalHead {
 /// operator must inspect the owning process and recover it explicitly.
 pub struct DurableOperationEvidenceJournal {
     path: PathBuf,
+    journal_instance_id: [u8; 16],
     lock_path: PathBuf,
     lock_file: Option<File>,
     file: File,
@@ -421,11 +510,15 @@ pub struct DurableOperationEvidenceJournal {
     clock_domain: u64,
     ledger: OperationEvidenceLedger,
     operation_ids: HashSet<OperationId>,
+    consumed_dispatch_capabilities: HashSet<OperationId>,
+    recovery_projection_issued: bool,
     last_operation_sequence: Option<u64>,
     journal_sequence: u64,
     last_record_hash: [u8; 32],
     last_event_tick: Option<u64>,
     poisoned: bool,
+    #[cfg(test)]
+    fail_after_appends_for_test: Option<usize>,
 }
 
 impl fmt::Debug for DurableOperationEvidenceJournal {
@@ -484,6 +577,7 @@ impl DurableOperationEvidenceJournal {
 
         let mut journal = Self {
             path: path.clone(),
+            journal_instance_id: rand::random::<[u8; 16]>(),
             lock_path,
             lock_file: Some(lock_file),
             file,
@@ -491,11 +585,15 @@ impl DurableOperationEvidenceJournal {
             clock_domain,
             ledger: OperationEvidenceLedger::new(session_fingerprint, clock_domain),
             operation_ids: HashSet::new(),
+            consumed_dispatch_capabilities: HashSet::new(),
+            recovery_projection_issued: false,
             last_operation_sequence: None,
             journal_sequence: 0,
             last_record_hash: [0; 32],
             last_event_tick: None,
             poisoned: false,
+            #[cfg(test)]
+            fail_after_appends_for_test: None,
         };
         if !path_existed {
             sync_parent_directory(&journal.path)?;
@@ -572,6 +670,40 @@ impl DurableOperationEvidenceJournal {
                 Err(DurableOperationJournalError::ReplayDivergence)
             }
         }
+    }
+
+    /// Validate that a prepared dispatch request is bound to this exact
+    /// WAL admission before the durable Attempted barrier is written.
+    ///
+    /// This prevents a permit from another gate/journal, or a request with a
+    /// substituted sequence/lane/direction/authority/context, from advancing a
+    /// different WAL operation merely because the OperationId bytes collide.
+    pub fn validate_dispatch_binding(
+        &self,
+        operation_id: OperationId,
+        operation_sequence: u64,
+        session_fingerprint: [u8; 32],
+        lane: M1Permission,
+        direction: OperationDirection,
+        authority_epoch: u64,
+        context_digest: [u8; 32],
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if !self.ledger.verify_chain() || session_fingerprint != self.session_fingerprint {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        let snapshot = self.ledger.snapshot(operation_id)?;
+        if snapshot.state != OperationState::Admitted
+            || snapshot.operation_sequence != operation_sequence
+            || snapshot.context.session_fingerprint != session_fingerprint
+            || snapshot.context.lane != lane
+            || snapshot.context.direction != direction
+            || snapshot.context.authority_epoch != Some(authority_epoch)
+            || snapshot.context.digest() != context_digest
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        Ok(())
     }
 
     /// Durably record that the effect-owning subsystem is about to be invoked.
@@ -771,6 +903,193 @@ impl DurableOperationEvidenceJournal {
         self.apply_or_poison(result)
     }
 
+    /// Revalidate that a previously minted admission capability is still
+    /// current in this journal. The exact snapshot must remain Admitted and
+    /// the original AuthorizationAdmitted event hash/sequence must still exist.
+    /// Unrelated journal appends do not invalidate the capability.
+    pub fn validate_verified_admission(
+        &self,
+        capability: &VerifiedAdmittedOperation,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if !self.ledger.verify_chain()
+            || capability.journal_instance_id != self.journal_instance_id
+            || capability.journal_head.session_fingerprint != self.session_fingerprint
+            || capability.journal_head.clock_domain != self.clock_domain
+            || self.journal_sequence < capability.journal_head.journal_sequence
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        let current = self.ledger.snapshot(capability.snapshot.operation_id)?;
+        if current != capability.snapshot || current.state != OperationState::Admitted {
+            return Err(DurableOperationJournalError::Operation(
+                OperationEvidenceError::InvalidTransition {
+                    from: current.state,
+                    event: crate::operation_evidence::OperationEventKind::EffectAttempted,
+                },
+            ));
+        }
+        let admission_event = self
+            .ledger
+            .events()
+            .iter()
+            .find(|event| {
+                event.operation_id == capability.snapshot.operation_id
+                    && event.kind
+                        == crate::operation_evidence::OperationEventKind::AuthorizationAdmitted
+            })
+            .ok_or(DurableOperationJournalError::ReplayDivergence)?;
+        if admission_event.event_sequence != capability.admission_event_sequence
+            || admission_event.event_hash != capability.admission_event_hash
+            || admission_event.context_digest != capability.snapshot.context.digest()
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        if self
+            .consumed_dispatch_capabilities
+            .contains(&capability.snapshot.operation_id)
+        {
+            return Err(DurableOperationJournalError::DispatchCapabilityConsumed);
+        }
+        Ok(())
+    }
+
+    /// Atomically consume the local admission capability reservation after a
+    /// gate has successfully prepared the exact operation. This reservation is
+    /// process-local; a restart replays the durable WAL and requires a new gate.
+    pub fn consume_verified_admission(
+        &mut self,
+        capability: &VerifiedAdmittedOperation,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.validate_verified_admission(capability)?;
+        if !self
+            .consumed_dispatch_capabilities
+            .insert(capability.snapshot.operation_id)
+        {
+            return Err(DurableOperationJournalError::DispatchCapabilityConsumed);
+        }
+        Ok(())
+    }
+
+    /// Release a prepared dispatch-capability reservation only when no WAL
+    /// Attempted record was written and the exact operation is still Admitted.
+    ///
+    /// This is used after a pre-append validation error (for example clock
+    /// regression). A poisoned writer never releases the reservation: callers
+    /// must reopen and recover from the verified WAL instead.
+    pub(crate) fn release_unattempted_dispatch_capability(
+        &mut self,
+        operation_id: OperationId,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        let snapshot = self.ledger.snapshot(operation_id)?;
+        if snapshot.state != OperationState::Admitted {
+            return Err(DurableOperationJournalError::Operation(
+                OperationEvidenceError::InvalidTransition {
+                    from: snapshot.state,
+                    event: crate::operation_evidence::OperationEventKind::EffectAttempted,
+                },
+            ));
+        }
+        if !self.consumed_dispatch_capabilities.remove(&operation_id) {
+            return Err(DurableOperationJournalError::DispatchCapabilityConsumed);
+        }
+        Ok(())
+    }
+
+    /// Mint a non-deserializable dispatch capability for one durably admitted
+    /// operation. The operation must still be Admitted; Attempted/UNKNOWN or
+    /// terminal operations cannot be turned back into dispatchable work.
+    ///
+    /// The exact WAL OperationId is preserved. The gate must still revalidate
+    /// the authority epoch and consume this capability exactly once.
+    pub fn verified_admission(
+        &self,
+        operation_id: OperationId,
+    ) -> Result<VerifiedAdmittedOperation, DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if !self.ledger.verify_chain() {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        let snapshot = self.ledger.snapshot(operation_id)?;
+        if snapshot.state != OperationState::Admitted {
+            return Err(DurableOperationJournalError::Operation(
+                OperationEvidenceError::InvalidTransition {
+                    from: snapshot.state,
+                    event: crate::operation_evidence::OperationEventKind::EffectAttempted,
+                },
+            ));
+        }
+        if snapshot.context.session_fingerprint != self.session_fingerprint
+            || snapshot.context.authority_epoch.is_none()
+            || self
+                .last_operation_sequence
+                .is_none_or(|high_water| snapshot.operation_sequence > high_water)
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        let admission_event = self
+            .ledger
+            .events()
+            .iter()
+            .find(|event| {
+                event.operation_id == operation_id
+                    && event.kind
+                        == crate::operation_evidence::OperationEventKind::AuthorizationAdmitted
+            })
+            .ok_or(DurableOperationJournalError::ReplayDivergence)?;
+        Ok(VerifiedAdmittedOperation {
+            snapshot,
+            journal_head: self.head_candidate(),
+            journal_instance_id: self.journal_instance_id,
+            admission_event_sequence: admission_event.event_sequence,
+            admission_event_hash: admission_event.event_hash,
+        })
+    }
+
+    /// Build a complete opaque recovery projection from the fully verified
+    /// journal. No operation identity is translated or regenerated.
+    pub fn verified_projection(
+        &mut self,
+    ) -> Result<VerifiedOperationJournalProjection, DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if self.recovery_projection_issued {
+            return Err(DurableOperationJournalError::RecoveryProjectionAlreadyIssued);
+        }
+        if !self.ledger.verify_chain() {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        let journal_head = self.head_candidate();
+        let snapshots = self.ledger.snapshots();
+        let mut previous_sequence = 0;
+        let mut seen_ids = HashSet::with_capacity(snapshots.len());
+        for snapshot in &snapshots {
+            if snapshot.context.session_fingerprint != self.session_fingerprint
+                || snapshot.operation_sequence == 0
+                || snapshot.operation_sequence <= previous_sequence
+                || !seen_ids.insert(snapshot.operation_id)
+                || journal_head
+                    .last_operation_sequence
+                    .is_none_or(|high_water| snapshot.operation_sequence > high_water)
+            {
+                return Err(DurableOperationJournalError::ReplayDivergence);
+            }
+            previous_sequence = snapshot.operation_sequence;
+        }
+        if snapshots.len() != self.operation_ids.len() || seen_ids.len() != self.operation_ids.len()
+        {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        self.recovery_projection_issued = true;
+        Ok(VerifiedOperationJournalProjection {
+            session_fingerprint: self.session_fingerprint,
+            journal_head,
+            journal_instance_id: self.journal_instance_id,
+            snapshots,
+            events: self.ledger.events().to_vec(),
+        })
+    }
+
     /// Read the latest state of one operation.
     pub fn snapshot(
         &self,
@@ -804,6 +1123,11 @@ impl DurableOperationEvidenceJournal {
         self.last_record_hash
     }
 
+    /// Opaque process-local ID for this open writer instance.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
+    }
+
     /// Current durable WAL sequence.
     pub fn journal_sequence(&self) -> u64 {
         self.journal_sequence
@@ -821,6 +1145,13 @@ impl DurableOperationEvidenceJournal {
             wal_chain_digest: self.last_record_hash,
             last_operation_sequence: self.last_operation_sequence,
         }
+    }
+
+    /// Inject a WAL append/sync failure after the given number of successful
+    /// append commands. Test-only nemesis hook; never compiled in production.
+    #[cfg(test)]
+    pub(crate) fn fail_wal_append_after_for_test(&mut self, successful_appends: usize) {
+        self.fail_after_appends_for_test = Some(successful_appends);
     }
 
     /// Whether a failed append has poisoned this in-process writer.
@@ -982,6 +1313,19 @@ impl DurableOperationEvidenceJournal {
             .ok_or(DurableOperationJournalError::CapacityFull)?;
         if next_file_len > MAX_OPERATION_WAL_BYTES {
             return Err(DurableOperationJournalError::CapacityFull);
+        }
+
+        #[cfg(test)]
+        if let Some(remaining) = self.fail_after_appends_for_test.as_mut() {
+            if *remaining == 0 {
+                self.fail_after_appends_for_test = None;
+                self.poisoned = true;
+                return Err(DurableOperationJournalError::Io(io::Error::new(
+                    io::ErrorKind::Other,
+                    "injected WAL append/sync failure",
+                )));
+            }
+            *remaining -= 1;
         }
 
         let append_result = (|| -> io::Result<()> {
@@ -1341,6 +1685,30 @@ mod tests {
         if let Some(parent) = path.parent() {
             let _ = fs::remove_dir_all(parent);
         }
+    }
+
+    #[test]
+    fn recovery_projection_is_issued_once_per_open_journal() {
+        let directory = temp_dir();
+        let path = directory.join("projection.wal");
+        let session = [0x5A; 32];
+        {
+            let mut journal = DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
+            let _projection = journal.verified_projection().unwrap();
+            assert!(matches!(
+                journal.verified_projection(),
+                Err(DurableOperationJournalError::RecoveryProjectionAlreadyIssued)
+            ));
+        }
+
+        // A fresh process/open replays the durable journal and may construct
+        // exactly one new gate projection for its new in-memory gate owner.
+        {
+            let mut journal = DurableOperationEvidenceJournal::open(&path, session, 506).unwrap();
+            let projection = journal.verified_projection().unwrap();
+            assert!(projection.snapshots().is_empty());
+        }
+        cleanup(&path);
     }
 
     #[test]
