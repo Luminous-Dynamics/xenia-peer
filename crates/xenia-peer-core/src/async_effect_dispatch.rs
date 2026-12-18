@@ -1384,7 +1384,253 @@ mod tests {
             OperationState::Attempted
         );
         assert_eq!(gate.snapshot().unwrap().in_flight_operations, 1);
-        let _receipt = guard.accepted_by_transport([0x94; 32]).unwrap();
+        // In this test the local transport adapter is the designated owner
+        // boundary, so its accepted-send receipt records local Committed only.
+        // It still does not assert peer receipt or application observation.
+        let _receipt = guard
+            .accepted_by_transport_with_wal(&mut journal, 4, [0x94; 32])
+            .unwrap();
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Committed
+        );
+        assert_eq!(gate.snapshot().unwrap().accepted_operations, 1);
+        assert_eq!(gate.snapshot().unwrap().in_flight_operations, 0);
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn unknown_outcome_is_synced_before_gate_unknown_resolution() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x4A; 32];
+        let operation_id = OperationId([0xE4; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 509).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xC1; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+        let guard = gate
+            .begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                2,
+                [0xC2; 32],
+                3,
+                [0xC3; 32],
+            )
+            .unwrap();
+
+        let receipt = guard
+            .mark_unknown_with_wal(&mut journal, 4, [0xC4; 32])
+            .unwrap();
+        assert_eq!(receipt.outcome, TransportDispatchOutcome::Unknown);
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Unknown
+        );
+        assert_eq!(gate.snapshot().unwrap().unknown_operations, 1);
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn definitive_not_committed_is_synced_before_gate_barrier_is_cleared() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x4B; 32];
+        let operation_id = OperationId([0xE5; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 510).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xD1; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+        let guard = gate
+            .begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                2,
+                [0xD2; 32],
+                3,
+                [0xD3; 32],
+            )
+            .unwrap();
+
+        let receipt = guard
+            .not_committed_with_wal(&mut journal, 4, [0xD4; 32])
+            .unwrap();
+        assert_eq!(receipt.outcome, TransportDispatchOutcome::NotCommitted);
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::NotCommitted
+        );
+        assert_eq!(gate.snapshot().unwrap().not_committed_operations, 1);
+        assert_eq!(gate.snapshot().unwrap().in_flight_operations, 0);
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn failed_unknown_wal_write_leaves_dispatch_gate_unknown() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x4C; 32];
+        let operation_id = OperationId([0xE6; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 511).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xE1; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+        let guard = gate
+            .begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                2,
+                [0xE2; 32],
+                3,
+                [0xE3; 32],
+            )
+            .unwrap();
+
+        // Regressing the WAL clock makes the durable UNKNOWN append fail.
+        // Since self is consumed, Drop must retain the in-memory UNKNOWN barrier.
+        assert!(matches!(
+            guard.mark_unknown_with_wal(&mut journal, 1, [0xE4; 32]),
+            Err(DurableDispatchOutcomeError::Journal(_))
+        ));
+        assert_eq!(journal.snapshot(operation_id).unwrap().state, OperationState::Attempted);
+        assert_eq!(gate.snapshot().unwrap().unknown_operations, 1);
+        assert!(journal.is_poisoned());
+
+        drop(journal);
+        cleanup_wal_path(&path);
+    }
+
+    #[test]
+    fn mismatched_dispatch_context_cannot_advance_wal_attempted() {
+        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
+
+        let path = temp_wal_path();
+        let session_fingerprint = [0x4D; 32];
+        let operation_id = OperationId([0xE7; 16]);
+        let mut journal =
+            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 512).unwrap();
+        journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::InjectInput,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xF1; 32],
+            )
+            .unwrap();
+        let capability = journal.verified_admission(operation_id).unwrap();
+        let gate = TransportDispatchGate::restore_from_verified_projection(
+            session_fingerprint,
+            7,
+            journal.verified_projection().unwrap(),
+        )
+        .unwrap();
+        let mut permit = gate
+            .prepare_after_verified_admission(&mut journal, capability)
+            .unwrap();
+        permit.request.context_digest = [0xFA; 32];
+
+        assert!(matches!(
+            gate.begin_dispatch_after_durable_attempt(
+                &mut journal,
+                permit,
+                2,
+                [0xF2; 32],
+                3,
+                [0xF3; 32],
+            ),
+            Err(DurableDispatchStartError::Journal(_))
+        ));
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Admitted
+        );
+        assert_eq!(gate.snapshot().unwrap().in_flight_operations, 0);
 
         drop(journal);
         cleanup_wal_path(&path);
