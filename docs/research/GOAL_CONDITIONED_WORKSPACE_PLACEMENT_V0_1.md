@@ -226,3 +226,23 @@ Matched references:
 - IEEE INFOCOM 2026 GOIF paper, DOI 10.1109/INFOCOM59046.2026.11571526: https://ieeexplore.ieee.org/abstract/document/11571526
 
 These are capability and theory references, not matched performance results. Xenia must benchmark against pinned versions, identical candidate snapshots, equivalent objective/constraint sets, and the same external measurement boundary.
+
+## 12. Executable test-only evidence oracle
+
+The follow-on test branch adds the integration-test source at:
+
+crates/xenia-workspace-model/tests/quality_evidence_contract.rs
+
+It is standard-library-only and does not add production exports or runtime behavior.
+
+It encodes a declared profile and a source-bound candidate observation. Before any measurement can qualify, the oracle checks exact profile binding to provider/resource identity, inventory generation, client/host class, codec, Xenia build, network path, resolution/frame rate, and quality condition. Each metric carries its own source identity, observation time, source-authentication fixture state, raw trace digest, instrument calibration ID, sample count and calibration uncertainty.
+
+Each requested metric must occur exactly once, meet its minimum sample count, and use the metric-specific instrument and clock basis:
+- input-to-photon: photodiode or calibrated high-speed camera, on an external common clock;
+- correct feedback: synthetic application oracle, with a bounded synchronized-clock error;
+- critical-region version lag: region-version oracle and logical version clock;
+- audio underruns and control p99: endpoint-local oracle/trace and monotonic clock.
+
+A measured hard-SLO breach on valid, matching evidence is REJECTED. Missing, duplicated, stale, future-dated, uncalibrated, under-sampled, or context-mismatched evidence is INDETERMINATE. Invalid context cannot be used to manufacture a false SLO rejection. The model does not cryptographically authenticate sources; source_authenticated is an explicit synthetic fixture seam.
+
+**Current qualification boundary:** 30 Rust integration tests are authored, not compiled or executed in this environment. The benchmark manifest records the test source and coverage. This remains a decision oracle, not a production quality estimator, path-measurement agent, or scheduler.
