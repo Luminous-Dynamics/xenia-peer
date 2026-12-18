@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod batch;
 pub use batch::{
-    plan_batch, BatchAssignment, BatchMetrics, BatchObjective, BatchPlanAlternative,
+    canonical_batch_plan_input_bytes, plan_batch, BatchAssignment, BatchMetrics, BatchObjective, BatchPlanAlternative,
     BatchPlacementDecision, BatchPlannerError, BatchUnassignedReason,
     BatchUnassignedWorkspace, MAX_BATCH_PARETO_ALTERNATIVES, MAX_BATCH_RESOURCES,
     MAX_BATCH_SEARCH_NODES, MAX_BATCH_WORKSPACES,
