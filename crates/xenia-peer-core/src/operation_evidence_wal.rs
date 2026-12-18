@@ -422,6 +422,7 @@ pub struct DurableOperationJournalHead {
 pub struct VerifiedAdmittedOperation {
     snapshot: OperationSnapshot,
     journal_head: DurableOperationJournalHead,
+    journal_instance_id: [u8; 16],
     admission_event_sequence: u64,
     admission_event_hash: [u8; 32],
 }
@@ -437,6 +438,12 @@ impl VerifiedAdmittedOperation {
     pub fn journal_head(&self) -> DurableOperationJournalHead {
         self.journal_head
     }
+
+    /// Opaque identity of this open journal writer instance. It changes after
+    /// close/reopen and binds a live permit to the exact writer that minted it.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
+    }
 }
 
 /// Opaque, complete projection of a fully verified operation journal.
@@ -449,6 +456,7 @@ impl VerifiedAdmittedOperation {
 pub struct VerifiedOperationJournalProjection {
     session_fingerprint: [u8; 32],
     journal_head: DurableOperationJournalHead,
+    journal_instance_id: [u8; 16],
     snapshots: Vec<OperationSnapshot>,
     events: Vec<OperationEvidenceEvent>,
 }
@@ -462,6 +470,11 @@ impl VerifiedOperationJournalProjection {
     /// Fully verified local WAL head; not an independent witness receipt.
     pub fn journal_head(&self) -> DurableOperationJournalHead {
         self.journal_head
+    }
+
+    /// Opaque process-local identity of the writer that created this projection.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
     }
 
     /// All payload-free operation snapshots, ordered by operation sequence.
@@ -489,6 +502,7 @@ impl VerifiedOperationJournalProjection {
 /// operator must inspect the owning process and recover it explicitly.
 pub struct DurableOperationEvidenceJournal {
     path: PathBuf,
+    journal_instance_id: [u8; 16],
     lock_path: PathBuf,
     lock_file: Option<File>,
     file: File,
@@ -561,6 +575,7 @@ impl DurableOperationEvidenceJournal {
 
         let mut journal = Self {
             path: path.clone(),
+            journal_instance_id: rand::random::<[u8; 16]>(),
             lock_path,
             lock_file: Some(lock_file),
             file,
@@ -894,6 +909,7 @@ impl DurableOperationEvidenceJournal {
     ) -> Result<(), DurableOperationJournalError> {
         self.ensure_healthy()?;
         if !self.ledger.verify_chain()
+            || capability.journal_instance_id != self.journal_instance_id
             || capability.journal_head.session_fingerprint != self.session_fingerprint
             || capability.journal_head.clock_domain != self.clock_domain
             || self.journal_sequence < capability.journal_head.journal_sequence
@@ -1021,6 +1037,7 @@ impl DurableOperationEvidenceJournal {
         Ok(VerifiedAdmittedOperation {
             snapshot,
             journal_head: self.head_candidate(),
+            journal_instance_id: self.journal_instance_id,
             admission_event_sequence: admission_event.event_sequence,
             admission_event_hash: admission_event.event_hash,
         })
@@ -1063,6 +1080,7 @@ impl DurableOperationEvidenceJournal {
         Ok(VerifiedOperationJournalProjection {
             session_fingerprint: self.session_fingerprint,
             journal_head,
+            journal_instance_id: self.journal_instance_id,
             snapshots,
             events: self.ledger.events().to_vec(),
         })
@@ -1099,6 +1117,11 @@ impl DurableOperationEvidenceJournal {
     /// Hash-chain root for the durable WAL framing layer.
     pub fn wal_chain_digest(&self) -> [u8; 32] {
         self.last_record_hash
+    }
+
+    /// Opaque process-local ID for this open writer instance.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
     }
 
     /// Current durable WAL sequence.
