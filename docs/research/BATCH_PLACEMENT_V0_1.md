@@ -111,7 +111,7 @@ The module contains a test-only Cartesian-product oracle. It independently:
 4. rejects assignments that exceed any resource dimension;
 5. constructs the objective vector and selects the deterministic best complete assignment.
 
-The oracle cross-check fixture iterates 24 deterministic resource/demand cases for both latency-first and pack-first. This is an independent search shape from the production reference DFS, but shares the single-workspace eligibility contract and objective definition. The test has been authored; it has not been compiled or executed in this environment.
+The oracle cross-check fixture iterates 24 deterministic three-workspace/three-resource cases plus a four-workspace/six-resource case for both latency-first and pack-first. It also tests that the 250,000-node cap returns an explicit error rather than a partial result. This is an independent search shape from the production reference DFS, but shares the single-workspace eligibility contract and objective definition. The test has been authored; it has not been compiled or executed in this environment.
 
 This is not a proof of global optimality beyond the published bounds. It is a cross-check for the exact search on a small synthetic corpus.
 
