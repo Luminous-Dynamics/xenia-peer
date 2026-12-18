@@ -126,13 +126,26 @@
   "oracle": {
     "implementation": "test-only Cartesian-product enumeration",
     "source": "crates/xenia-workspace-model/src/batch.rs",
-    "scenarios": 24,
+    "scenarios": 25,
     "objective_modes": [
       "latency_first",
       "pack_first"
     ],
     "independence": "independent enumeration/search shape; shares the single-workspace eligibility function and objective definitions",
-    "status": "authored_not_compiled_or_executed"
+    "status": "authored_not_compiled_or_executed",
+    "workloads": [
+      {
+        "workspaces": 3,
+        "resources": 3,
+        "cases": 24
+      },
+      {
+        "workspaces": 4,
+        "resources": 6,
+        "cases": 1
+      }
+    ],
+    "search_limit_test": "6 workspaces x 12 resources returns SearchNodeLimitExceeded instead of partial placement"
   },
   "scenarios": [
     {
@@ -326,6 +339,18 @@
       "class": "soft-preference",
       "name": "equal primary objective and resource count with different preferred-provider ranks",
       "expected": "declared preference breaks the tie; hard feasibility and primary objective remain unchanged"
+    },
+    {
+      "id": "BPL-033",
+      "class": "exact-oracle",
+      "name": "four workspaces and six resources brute-force cross-check",
+      "expected": "exact DFS matches Cartesian-product oracle for both objective modes"
+    },
+    {
+      "id": "BPL-034",
+      "class": "bounds",
+      "name": "six workspaces and twelve resources exceed search-node budget",
+      "expected": "SearchNodeLimitExceeded and no partial assignment"
     }
   ],
   "comparators": [
@@ -356,7 +381,9 @@
       "no aggregate CPU/memory/GPU oversubscription in tested fixtures",
       "deterministic output for permuted encoded inputs",
       "cross-check against Cartesian-product oracle for tested small cases",
-      "soft preference tie-breaking when primary objective metrics are equal"
+      "soft preference tie-breaking when primary objective metrics are equal",
+      "cross-check against an independent Cartesian oracle at 4 workspaces x 6 resources",
+      "explicit non-partial failure when the search-node bound is exceeded"
     ],
     "do_not_claim": [
       "global scheduling optimality above published bounds",
