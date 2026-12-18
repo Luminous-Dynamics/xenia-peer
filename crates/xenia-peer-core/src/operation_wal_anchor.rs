@@ -607,7 +607,7 @@ mod tests {
             SigningKey::from_bytes(&[72; 32]),
             SigningKey::from_bytes(&[73; 32]),
         ];
-        let policy = policy(&ledger_key, &witnesses, session, 44);
+        let policy = policy(&ledger_key, &witnesses, [7; 32], 44);
         let base = DurableOperationJournalHead {
             session_fingerprint: [7; 32],
             clock_domain: 44,
