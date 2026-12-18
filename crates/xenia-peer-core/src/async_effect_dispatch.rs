@@ -504,14 +504,15 @@ impl TransportDispatchGate {
                 || request.authority_epoch > authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
-                || request.operation_id != derive_dispatch_operation_id(
-                    request.session_fingerprint,
-                    request.authority_epoch,
-                    request.lane,
-                    request.direction,
-                    request.operation_sequence,
-                    request.context_digest,
-                )
+                || request.operation_id
+                    != derive_dispatch_operation_id(
+                        request.session_fingerprint,
+                        request.authority_epoch,
+                        request.lane,
+                        request.direction,
+                        request.operation_sequence,
+                        request.context_digest,
+                    )
                 || operations.len() >= MAX_OUTSTANDING_ASYNC_DISPATCHES
             {
                 return Err(DispatchGateError::InvalidRecoveryState);
@@ -538,14 +539,15 @@ impl TransportDispatchGate {
                 || request.authority_epoch != authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
-                || request.operation_id != derive_dispatch_operation_id(
-                    request.session_fingerprint,
-                    request.authority_epoch,
-                    request.lane,
-                    request.direction,
-                    request.operation_sequence,
-                    request.context_digest,
-                )
+                || request.operation_id
+                    != derive_dispatch_operation_id(
+                        request.session_fingerprint,
+                        request.authority_epoch,
+                        request.lane,
+                        request.direction,
+                        request.operation_sequence,
+                        request.context_digest,
+                    )
                 || operations.len() >= MAX_OUTSTANDING_ASYNC_DISPATCHES
             {
                 return Err(DispatchGateError::InvalidRecoveryState);
@@ -748,7 +750,10 @@ impl TransportDispatchGate {
                     record.state,
                     OperationState::Prepared | OperationState::RecoveredNotAttempted
                 )
-                .then_some((*operation_id, matches!(record.state, OperationState::Prepared)))
+                .then_some((
+                    *operation_id,
+                    matches!(record.state, OperationState::Prepared),
+                ))
             })
             .collect();
         for (operation_id, was_prepared) in unstarted_operations {
@@ -1530,9 +1535,7 @@ mod tests {
                         request: duplicate,
                         evidence_digest: [40; 32],
                     }],
-                    unattempted: vec![RecoveredUnattemptedDispatch {
-                        request: duplicate,
-                    }],
+                    unattempted: vec![RecoveredUnattemptedDispatch { request: duplicate }],
                 },
             )
             .err(),
