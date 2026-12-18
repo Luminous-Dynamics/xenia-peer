@@ -473,7 +473,7 @@
       ]
     },
     {
-      "id": "AED-038",
+      "id": "AED-047",
       "name": "live-dispatch-capability-bound-to-open-WAL-instance",
       "expected": "SameWriterOnly",
       "assert": [
@@ -484,7 +484,7 @@
       ]
     },
     {
-      "id": "AED-039",
+      "id": "AED-048",
       "name": "explicit_pre_attempt_cancel_releases_reservation_without_new_identity",
       "expected": "SameOperationRepreparable",
       "assert": [
@@ -495,7 +495,7 @@
       ]
     },
     {
-      "id": "AED-040",
+      "id": "AED-049",
       "name": "preappend_validation_failure_does_not_strand_admission",
       "expected": "SafeRetryOrFailClosed",
       "assert": [
@@ -505,7 +505,7 @@
       ]
     },
     {
-      "id": "AED-041",
+      "id": "AED-050",
       "name": "failed_NotCommitted_compensation_fails_gate_closed",
       "expected": "NoFurtherGateAdmission",
       "assert": [
