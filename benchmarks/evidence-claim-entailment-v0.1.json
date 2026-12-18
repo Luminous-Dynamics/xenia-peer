@@ -1,0 +1,164 @@
+{
+  "schema": "xenia-effect-evidence-benchmark-preregistration-v1",
+  "id": "XPA-EVIDENCE-001",
+  "title": "Machine-verifiable operation effect evidence claims and entailment",
+  "status": "preregistered_unmeasured",
+  "subject": {
+    "repository": "Luminous-Dynamics/xenia-peer",
+    "branch": "research/xenia-effect-evidence-claim-model-v0.1",
+    "issue": 565,
+    "parent_branch": "research/xenia-assurance-tier-wal-v2-v0.1",
+    "schema": "schemas/effect-claim-v1.schema.json",
+    "registry": "schemas/effect-claim-registry-v1.json"
+  },
+  "hypotheses": [
+    "A closed issuer-role registry rejects every claim issued by a component without the exact permitted role.",
+    "The verifier never promotes local transport acceptance to peer receipt or peer receipt to application observation.",
+    "Journal/witness claims remain semantically separate from owner outcome claims.",
+    "Every claim and parent is bound to one canonical OperationId and one exact operation context.",
+    "Conflicting owner terminal claims produce Conflicting rather than last-write-wins success."
+  ],
+  "graph_matrix": {
+    "claim_nodes": [
+      1,
+      2,
+      8,
+      32,
+      128,
+      256
+    ],
+    "max_depth": [
+      1,
+      4,
+      8,
+      16,
+      32
+    ],
+    "parent_fanout": [
+      0,
+      1,
+      4,
+      8,
+      16
+    ],
+    "claim_types": [
+      "AuthorizationAdmitted",
+      "AttemptDurablyRecorded",
+      "AttemptIndependentlyAnchored",
+      "JournalPrefixAnchored",
+      "OwnerCommitted",
+      "OwnerNotCommitted",
+      "OwnerOutcomeUnknown",
+      "LocalTransportAccepted",
+      "PeerReceived",
+      "ApplicationObserved",
+      "ReconciledCommitted",
+      "ReconciledNotCommitted",
+      "ReconciledObserved"
+    ],
+    "issuer_key_cache": [
+      "cold",
+      "warm"
+    ],
+    "freshness_profiles": [
+      "same_clock_domain",
+      "different_clock_domain",
+      "wallclock_valid",
+      "wallclock_expired",
+      "nonce_fresh",
+      "nonce_reused",
+      "witness_current",
+      "witness_stale"
+    ]
+  },
+  "negative_controls": [
+    "local_transport_to_peer_received",
+    "peer_received_to_application_observed",
+    "application_observed_to_human_perceived",
+    "journal_prefix_anchored_to_owner_committed",
+    "attempt_independently_anchored_to_owner_committed",
+    "attempt_independently_anchored_without_exact_attempted_inclusion",
+    "wrong_operation_id",
+    "changed_context_digest",
+    "changed_resource_scope_lane_direction",
+    "changed_policy_tier_or_authority_epoch",
+    "unauthorized_issuer_role",
+    "unknown_revoked_or_wrong_epoch_issuer_key",
+    "expired_claim",
+    "cross_clock_domain_monotonic_time_comparison",
+    "reused_challenge_nonce",
+    "missing_parent",
+    "parent_digest_mismatch",
+    "duplicate_parent",
+    "cycle",
+    "graph_depth_over_limit",
+    "claim_count_over_limit",
+    "bundle_bytes_over_limit",
+    "conflicting_owner_committed_and_not_committed",
+    "timeout_used_to_resolve_unknown",
+    "restart_used_to_resolve_unknown",
+    "signature_valid_but_wrong_issuer_scope",
+    "different_rule_set_version",
+    "legacy_v1_silently_assigned_a0",
+    "legacy_v1_silently_upgraded_to_a3"
+  ],
+  "metrics": [
+    "false_claim_acceptance_count",
+    "false_terminal_success_count",
+    "issuer_role_violation_acceptance_count",
+    "subject_substitution_acceptance_count",
+    "invalid_provenance_graph_acceptance_count",
+    "owner_outcome_conflict_false_success_count",
+    "mutation_kill_rate",
+    "verification_latency_p50_p95_p99_p999",
+    "claims_verified_per_second",
+    "parent_references_verified_per_second",
+    "signature_verification_latency_by_key_cache_state",
+    "canonical_decode_latency",
+    "dag_validation_latency",
+    "cpu_per_verified_terminal_outcome",
+    "allocations_per_verified_terminal_outcome",
+    "bytes_per_verified_terminal_outcome",
+    "offline_verification_reproducibility",
+    "TQOT_by_assurance_tier",
+    "UNKNOWN_fraction_and_age_by_assurance_tier"
+  ],
+  "correctness_targets": {
+    "false_claim_acceptance": 0,
+    "false_terminal_success": 0,
+    "issuer_role_violation_acceptance": 0,
+    "subject_substitution_acceptance": 0,
+    "invalid_parent_or_cycle_acceptance": 0,
+    "owner_outcome_conflict_false_success": 0,
+    "registered_mutation_kill_rate": 1
+  },
+  "provisional_resource_limits": {
+    "max_claims": 256,
+    "max_parents_per_claim": 16,
+    "max_graph_depth": 32,
+    "max_bundle_bytes": 262144
+  },
+  "controls": [
+    "Use the same verifier implementation and cryptographic provider across compared runs.",
+    "Publish valid and hostile fixture corpus plus exact verifier-rule-set digest.",
+    "Pin CPU, compiler, crypto provider version and power profile.",
+    "At least 30 independent samples per performance case; preserve raw samples and confidence intervals.",
+    "Measure cryptographic signature verification separately from canonical parsing, provenance graph validation and entailment.",
+    "Include cold/warm issuer key caches and early/late validation failures.",
+    "Compare only semantically matched assurance tiers; do not route all A0/A1 traffic through A3 witness paths.",
+    "Model-only verifier results must not be reported as production claims/s or production TQOT."
+  ],
+  "claim_boundaries": [
+    "No production signature verifier, trust store, key revocation service or remote witness is implemented by this research.",
+    "The registry is a proposed closed policy, not proof that an issuer is honest.",
+    "The claim schema does not itself prove external effect truth.",
+    "No result implies human perception, comprehension or consent.",
+    "No benchmark has been run; all status is preregistered_unmeasured."
+  ],
+  "standards": [
+    "RFC 9334 (RATS Architecture)",
+    "in-toto Attestation Statement v1",
+    "DSSE Envelope v1.0.2",
+    "RFC 9162 (Certificate Transparency v2)"
+  ]
+}
