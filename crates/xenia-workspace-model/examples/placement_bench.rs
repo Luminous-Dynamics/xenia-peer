@@ -40,7 +40,11 @@ fn run() -> Result<(), String> {
         env::consts::OS,
         env::consts::ARCH,
         parallelism,
-        if cfg!(debug_assertions) { "debug" } else { "release" },
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
         env!("CARGO_PKG_VERSION"),
         option_env!("RUSTC_VERSION").unwrap_or("not-provided")
     );
@@ -55,8 +59,13 @@ fn run() -> Result<(), String> {
 
             // Warm-up is explicit and excluded from the raw sample population.
             for _ in 0..2 {
-                plan(&request, &observations, "workspace-placement-bench-v0.1", NOW_MS)
-                    .map_err(|error| format!("warm-up failed: {error:?}"))?;
+                plan(
+                    &request,
+                    &observations,
+                    "workspace-placement-bench-v0.1",
+                    NOW_MS,
+                )
+                .map_err(|error| format!("warm-up failed: {error:?}"))?;
             }
 
             let mut samples = Vec::with_capacity(iterations);
@@ -134,7 +143,9 @@ fn parse_args() -> Result<(Vec<usize>, usize), String> {
     while let Some(argument) = args.next() {
         match argument.as_str() {
             "--sizes" => {
-                let value = args.next().ok_or("--sizes requires a comma-separated list")?;
+                let value = args
+                    .next()
+                    .ok_or("--sizes requires a comma-separated list")?;
                 sizes = value
                     .split(',')
                     .map(|part| {
@@ -161,9 +172,7 @@ fn parse_args() -> Result<(Vec<usize>, usize), String> {
                 }
             }
             "--help" | "-h" => {
-                println!(
-                    "placement_bench [--sizes 1000,10000,100000] [--iterations 30]"
-                );
+                println!("placement_bench [--sizes 1000,10000,100000] [--iterations 30]");
                 return Ok((Vec::new(), 0));
             }
             other => return Err(format!("unknown argument: {other}")),
