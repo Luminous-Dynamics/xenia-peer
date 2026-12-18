@@ -237,3 +237,13 @@ Do not compare a signature-only microbenchmark to end-to-end verification. Do no
 ## 13. Explicit exclusions
 
 This research does not prove arbitrary claims about the external world, make an untrusted issuer truthful, turn Merkle inclusion into owner truth, turn a verified claim set into authorization, provide an A3 witness backend, implement WAL v2, or establish exactly-once effects. Those boundaries remain owned by #545, #552, #562 and #563.
+
+## 14. Normative references
+
+- RFC 9334, *Remote ATtestation procedureS (RATS) Architecture*: https://www.rfc-editor.org/rfc/rfc9334.html
+- in-toto Attestation Statement v1: https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md
+- in-toto Predicate layer: https://github.com/in-toto/attestation/blob/main/spec/v1/predicate.md
+- DSSE Envelope v1.0.2: https://github.com/secure-systems-lab/dsse/blob/master/envelope.md
+- RFC 9162, *Certificate Transparency Version 2.0*: https://www.rfc-editor.org/rfc/rfc9162.html
+
+RATS is an informational architecture, in-toto defines the subject/predicate structure, DSSE defines a signature envelope, and RFC 9162 defines transparency-log proofs. Xenia's issuer ceilings and effect entailment rules remain Xenia-specific policy.
