@@ -71,7 +71,13 @@ struct QualityRequest {
 struct MetricObservation {
     metric: Metric,
     value: u64,
+    observed_at_ms: u64,
+    source_id: String,
+    source_authenticated: bool,
+    raw_trace_digest: String,
     sample_count: u64,
+    instrument_calibration_id: String,
+    calibration_uncertainty_us: u64,
     instrument: Instrument,
     clock_basis: ClockBasis,
 }
@@ -92,11 +98,6 @@ struct QualityObservation {
     resolution_height: u32,
     frames_per_second: u32,
     quality_condition: String,
-    observed_at_ms: u64,
-    source_authenticated: bool,
-    raw_trace_digest: String,
-    instrument_calibration_id: String,
-    calibration_uncertainty_us: u64,
     measurements: Vec<MetricObservation>,
 
 }
@@ -131,6 +132,7 @@ enum Reason {
     InvalidTraceDigest,
     MissingCalibration,
     CalibrationUncertaintyTooLarge,
+    MissingMeasurementSource,
     MissingMetric,
     DuplicateMetric,
     UnexpectedMetric,
@@ -262,23 +264,6 @@ fn evaluate(
     if request.quality_condition != observation.quality_condition {
         reasons.insert(Reason::QualityConditionMismatch);
     }
-    if observation.observed_at_ms > request.now_ms {
-        reasons.insert(Reason::FutureObservation);
-    } else if request.now_ms - observation.observed_at_ms > request.maximum_observation_age_ms {
-        reasons.insert(Reason::StaleObservation);
-    }
-    if !observation.source_authenticated {
-        reasons.insert(Reason::UnauthenticatedSource);
-    }
-    if !valid_trace_digest(&observation.raw_trace_digest) {
-        reasons.insert(Reason::InvalidTraceDigest);
-    }
-    if observation.instrument_calibration_id.trim().is_empty() {
-        reasons.insert(Reason::MissingCalibration);
-    }
-    if observation.calibration_uncertainty_us > request.maximum_calibration_uncertainty_us {
-        reasons.insert(Reason::CalibrationUncertaintyTooLarge);
-    }
 
     // Do not treat measurements for a different profile/path/build as a
     // reliable SLO rejection. They are unqualified evidence, not comparable
@@ -302,6 +287,34 @@ fn evaluate(
         }
 
         let measurement = matching[0];
+        if measurement.observed_at_ms > request.now_ms {
+            reasons.insert(Reason::FutureObservation);
+            continue;
+        }
+        if request.now_ms - measurement.observed_at_ms > request.maximum_observation_age_ms {
+            reasons.insert(Reason::StaleObservation);
+            continue;
+        }
+        if measurement.source_id.trim().is_empty() {
+            reasons.insert(Reason::MissingMeasurementSource);
+            continue;
+        }
+        if !measurement.source_authenticated {
+            reasons.insert(Reason::UnauthenticatedSource);
+            continue;
+        }
+        if !valid_trace_digest(&measurement.raw_trace_digest) {
+            reasons.insert(Reason::InvalidTraceDigest);
+            continue;
+        }
+        if measurement.instrument_calibration_id.trim().is_empty() {
+            reasons.insert(Reason::MissingCalibration);
+            continue;
+        }
+        if measurement.calibration_uncertainty_us > request.maximum_calibration_uncertainty_us {
+            reasons.insert(Reason::CalibrationUncertaintyTooLarge);
+            continue;
+        }
         if measurement.sample_count < requirement.minimum_samples {
             reasons.insert(Reason::InsufficientSamples);
             continue;
@@ -399,6 +412,28 @@ fn request() -> QualityRequest {
     }
 }
 
+
+fn metric_observation(
+    metric: Metric,
+    value: u64,
+    instrument: Instrument,
+    clock_basis: ClockBasis,
+) -> MetricObservation {
+    MetricObservation {
+        metric,
+        value,
+        observed_at_ms: 48_000,
+        source_id: format!("source-{instrument:?}-v1"),
+        source_authenticated: true,
+        raw_trace_digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        sample_count: 1_500,
+        instrument_calibration_id: format!("calibration-{instrument:?}-v1"),
+        calibration_uncertainty_us: 200,
+        instrument,
+        clock_basis,
+    }
+}
+
 fn observation() -> QualityObservation {
     QualityObservation {
         profile_id: "editing-v1".into(),
@@ -415,49 +450,37 @@ fn observation() -> QualityObservation {
         resolution_height: 1080,
         frames_per_second: 60,
         quality_condition: "ui-legibility-profile-v1".into(),
-        observed_at_ms: 48_000,
-        source_authenticated: true,
-        raw_trace_digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
-        instrument_calibration_id: "external-lab-calibration-v1".into(),
-        calibration_uncertainty_us: 200,
         measurements: vec![
-            MetricObservation {
-                metric: Metric::InputToPhotonP95Us,
-                value: 18_000,
-                sample_count: 1_500,
-                instrument: Instrument::Photodiode,
-                clock_basis: ClockBasis::ExternalCommonClock,
-            },
-            MetricObservation {
-                metric: Metric::CorrectFeedbackP95Ms,
-                value: 65,
-                sample_count: 1_500,
-                instrument: Instrument::SyntheticApplicationOracle,
-                clock_basis: ClockBasis::BoundedSynchronized {
-                    error_bound_us: 500,
-                },
-            },
-            MetricObservation {
-                metric: Metric::CriticalRegionVersionLag,
-                value: 1,
-                sample_count: 1_500,
-                instrument: Instrument::RegionVersionOracle,
-                clock_basis: ClockBasis::LogicalVersion,
-            },
-            MetricObservation {
-                metric: Metric::AudioUnderrunPpm,
-                value: 20,
-                sample_count: 1_500,
-                instrument: Instrument::AudioPlaybackOracle,
-                clock_basis: ClockBasis::EndpointMonotonic,
-            },
-            MetricObservation {
-                metric: Metric::ControlP99Ms,
-                value: 52,
-                sample_count: 1_500,
-                instrument: Instrument::ControlTraceOracle,
-                clock_basis: ClockBasis::EndpointMonotonic,
-            },
+            metric_observation(
+                Metric::InputToPhotonP95Us,
+                18_000,
+                Instrument::Photodiode,
+                ClockBasis::ExternalCommonClock,
+            ),
+            metric_observation(
+                Metric::CorrectFeedbackP95Ms,
+                65,
+                Instrument::SyntheticApplicationOracle,
+                ClockBasis::BoundedSynchronized { error_bound_us: 500 },
+            ),
+            metric_observation(
+                Metric::CriticalRegionVersionLag,
+                1,
+                Instrument::RegionVersionOracle,
+                ClockBasis::LogicalVersion,
+            ),
+            metric_observation(
+                Metric::AudioUnderrunPpm,
+                20,
+                Instrument::AudioPlaybackOracle,
+                ClockBasis::EndpointMonotonic,
+            ),
+            metric_observation(
+                Metric::ControlP99Ms,
+                52,
+                Instrument::ControlTraceOracle,
+                ClockBasis::EndpointMonotonic,
+            ),
         ],
     }
 }
@@ -526,19 +549,19 @@ fn inventory_generation_mismatch_invalidates_quality_evidence() {
 #[test]
 fn stale_and_future_observations_are_indeterminate() {
     let mut stale = observation();
-    stale.observed_at_ms = 40_000;
+    stale.measurements[0].observed_at_ms = 40_000;
     assert!(evaluate(&request(), &stale).reasons.contains(&Reason::StaleObservation));
 
     let mut future = observation();
-    future.observed_at_ms = 50_001;
+    future.measurements[0].observed_at_ms = 50_001;
     assert!(evaluate(&request(), &future).reasons.contains(&Reason::FutureObservation));
 }
 
 #[test]
 fn unauthenticated_source_or_invalid_trace_digest_is_not_eligible() {
     let mut evidence = observation();
-    evidence.source_authenticated = false;
-    evidence.raw_trace_digest.clear();
+    evidence.measurements[0].source_authenticated = false;
+    evidence.measurements[0].raw_trace_digest.clear();
     let verdict = evaluate(&request(), &evidence);
     assert_eq!(verdict.disposition, Disposition::Indeterminate);
     assert!(verdict.reasons.contains(&Reason::UnauthenticatedSource));
@@ -559,7 +582,7 @@ fn missing_metric_is_indeterminate_not_zero_latency() {
 #[test]
 fn duplicate_metric_evidence_is_indeterminate() {
     let mut evidence = observation();
-    evidence.measurements.push(evidence.measurements[0]);
+    evidence.measurements.push(evidence.measurements[0].clone());
     let verdict = evaluate(&request(), &evidence);
     assert_eq!(verdict.disposition, Disposition::Indeterminate);
     assert!(verdict.reasons.contains(&Reason::DuplicateMetric));
@@ -623,17 +646,11 @@ fn missing_declared_region_version_oracle_is_indeterminate() {
 
 #[test]
 fn unexpected_metric_is_not_silently_accepted() {
-    let mut evidence = observation();
-    evidence.measurements.push(MetricObservation {
-        metric: Metric::InputToPhotonP95Us,
-        value: 1,
-        sample_count: 10_000,
-        instrument: Instrument::Photodiode,
-        clock_basis: ClockBasis::ExternalCommonClock,
-    });
-    let verdict = evaluate(&request(), &evidence);
+    let mut req = request();
+    req.requirements.retain(|requirement| requirement.metric != Metric::ControlP99Ms);
+    let verdict = evaluate(&req, &observation());
     assert_eq!(verdict.disposition, Disposition::Indeterminate);
-    assert!(verdict.reasons.contains(&Reason::DuplicateMetric));
+    assert!(verdict.reasons.contains(&Reason::UnexpectedMetric));
 }
 
 #[test]
@@ -692,7 +709,7 @@ fn audio_and_control_require_endpoint_monotonic_measurements() {
 #[test]
 fn missing_instrument_calibration_is_indeterminate() {
     let mut evidence = observation();
-    evidence.instrument_calibration_id.clear();
+    evidence.measurements[0].instrument_calibration_id.clear();
     let verdict = evaluate(&request(), &evidence);
     assert_eq!(verdict.disposition, Disposition::Indeterminate);
     assert!(verdict.reasons.contains(&Reason::MissingCalibration));
@@ -701,7 +718,7 @@ fn missing_instrument_calibration_is_indeterminate() {
 #[test]
 fn calibration_uncertainty_must_fit_the_profile_bound() {
     let mut evidence = observation();
-    evidence.calibration_uncertainty_us = 1_001;
+    evidence.measurements[0].calibration_uncertainty_us = 1_001;
     let verdict = evaluate(&request(), &evidence);
     assert_eq!(verdict.disposition, Disposition::Indeterminate);
     assert!(verdict
@@ -769,3 +786,13 @@ fn zero_sample_requirement_is_an_invalid_profile() {
         .reasons
         .contains(&Reason::InvalidRequirementSampleCount));
 }
+
+#[test]
+fn missing_measurement_source_identity_is_indeterminate() {
+    let mut evidence = observation();
+    evidence.measurements[0].source_id.clear();
+    let verdict = evaluate(&request(), &evidence);
+    assert_eq!(verdict.disposition, Disposition::Indeterminate);
+    assert!(verdict.reasons.contains(&Reason::MissingMeasurementSource));
+}
+
