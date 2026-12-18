@@ -119,6 +119,8 @@ pub enum TransportDispatchOutcome {
     ///
     /// This is not evidence of peer receipt or application.
     AcceptedByTransport,
+    /// The transport/effect owner definitively proves no operation committed.
+    NotCommitted,
     /// The transport was invoked but its local dispatch result is ambiguous.
     Unknown,
 }
@@ -158,6 +160,7 @@ pub struct DispatchGuard {
 
 impl DispatchGuard {
     /// Record that the transport API accepted the complete envelope.
+    #[cfg(test)]
     pub fn accepted_by_transport(
         mut self,
         evidence_digest: [u8; 32],
@@ -172,11 +175,62 @@ impl DispatchGuard {
     ///
     /// Use this for write errors/cancellation unless the transport has
     /// independently proved that no bytes or message were dispatched.
+    #[cfg(test)]
     pub fn mark_unknown(
         mut self,
         evidence_digest: [u8; 32],
     ) -> Result<DispatchReceipt, DispatchGateError> {
         self.finish(TransportDispatchOutcome::Unknown, evidence_digest)
+    }
+
+    /// Persist the exact local transport-acceptance receipt before retiring
+    /// the in-memory UNKNOWN barrier. This proves only local transport API
+    /// acceptance; it does not prove peer receipt or application processing.
+    pub fn accepted_by_transport_with_wal(
+        mut self,
+        journal: &mut DurableOperationEvidenceJournal,
+        at_ticks: u64,
+        owner_receipt_digest: [u8; 32],
+    ) -> Result<DispatchReceipt, DurableDispatchOutcomeError> {
+        journal
+            .mark_committed(self.request.operation_id, at_ticks, owner_receipt_digest)
+            .map_err(DurableDispatchOutcomeError::Journal)?;
+        self.finish(
+            TransportDispatchOutcome::AcceptedByTransport,
+            owner_receipt_digest,
+        )
+        .map_err(DurableDispatchOutcomeError::Gate)
+    }
+
+    /// Persist definitive non-commit before clearing the in-flight gate state.
+    /// Only use when the effect/transport owner independently proves no commit.
+    pub fn not_committed_with_wal(
+        mut self,
+        journal: &mut DurableOperationEvidenceJournal,
+        at_ticks: u64,
+        evidence_digest: [u8; 32],
+    ) -> Result<DispatchReceipt, DurableDispatchOutcomeError> {
+        journal
+            .mark_not_committed(self.request.operation_id, at_ticks, evidence_digest)
+            .map_err(DurableDispatchOutcomeError::Journal)?;
+        self.finish(TransportDispatchOutcome::NotCommitted, evidence_digest)
+            .map_err(DurableDispatchOutcomeError::Gate)
+    }
+
+    /// Persist UNKNOWN before resolving the guard. If the write fails, guard
+    /// Drop still makes the in-memory gate UNKNOWN; journal reopen will also
+    /// recover an unresolved durable Attempted record as UNKNOWN.
+    pub fn mark_unknown_with_wal(
+        mut self,
+        journal: &mut DurableOperationEvidenceJournal,
+        at_ticks: u64,
+        evidence_digest: [u8; 32],
+    ) -> Result<DispatchReceipt, DurableDispatchOutcomeError> {
+        journal
+            .mark_unknown(self.request.operation_id, at_ticks, evidence_digest)
+            .map_err(DurableDispatchOutcomeError::Journal)?;
+        self.finish(TransportDispatchOutcome::Unknown, evidence_digest)
+            .map_err(DurableDispatchOutcomeError::Gate)
     }
 
     fn finish(
@@ -201,6 +255,11 @@ impl DispatchGuard {
                 inner.operations.remove(&self.request.operation_id);
                 inner.in_flight_count = inner.in_flight_count.saturating_sub(1);
                 inner.accepted_total = inner.accepted_total.saturating_add(1);
+            }
+            TransportDispatchOutcome::NotCommitted => {
+                inner.operations.remove(&self.request.operation_id);
+                inner.in_flight_count = inner.in_flight_count.saturating_sub(1);
+                inner.not_committed_total = inner.not_committed_total.saturating_add(1);
             }
             TransportDispatchOutcome::Unknown => {
                 if let Some(record) = inner.operations.get_mut(&self.request.operation_id) {
@@ -362,6 +421,8 @@ pub struct DispatchGateSnapshot {
     pub unknown_operations: usize,
     /// Locally accepted transport sends.
     pub accepted_operations: usize,
+    /// In-flight operations with an owner-proven not-committed outcome.
+    pub not_committed_operations: usize,
     /// Cumulative permits invalidated/dropped before dispatch.
     pub cancelled_before_dispatch: usize,
     /// Cumulative reconciled unknown dispatches.
@@ -461,8 +522,18 @@ struct DispatchInner {
     recent_reconciliations: HashMap<OperationId, DispatchReconciliationReceipt>,
     reconciliation_order: VecDeque<OperationId>,
     accepted_total: usize,
+    not_committed_total: usize,
     cancelled_before_dispatch_total: usize,
     reconciled_total: usize,
+}
+
+/// Failure to persist an effect-owner result or resolve its in-memory guard.
+#[derive(Debug)]
+pub enum DurableDispatchOutcomeError {
+    /// The durable WAL could not record the owner outcome.
+    Journal(crate::operation_evidence_wal::DurableOperationJournalError),
+    /// The in-memory guard could not be resolved after WAL persistence.
+    Gate(DispatchGateError),
 }
 
 /// Failure to cross the durable Attempted barrier and local dispatch gate.
@@ -598,6 +669,7 @@ impl TransportDispatchGate {
                 recent_reconciliations: HashMap::new(),
                 reconciliation_order: VecDeque::new(),
                 accepted_total: 0,
+                not_committed_total: 0,
                 cancelled_before_dispatch_total: 0,
                 reconciled_total: 0,
             })),
@@ -1075,6 +1147,7 @@ impl TransportDispatchGate {
             in_flight_operations: inner.in_flight_count,
             unknown_operations: inner.unknown_count,
             accepted_operations: inner.accepted_total,
+            not_committed_operations: inner.not_committed_total,
             cancelled_before_dispatch: inner.cancelled_before_dispatch_total,
             reconciled_operations: inner.reconciled_total,
         };
