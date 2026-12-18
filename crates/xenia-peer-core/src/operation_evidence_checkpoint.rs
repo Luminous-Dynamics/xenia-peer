@@ -236,7 +236,9 @@ pub fn verify_operation_wal_consistency_path(
         return false;
     }
     if old_size == 0 {
-        return proof.is_empty() && *old_root == operation_wal_empty_merkle_root();
+        return proof.is_empty()
+            && *old_root == operation_wal_empty_merkle_root()
+            && (new_size > 0 || *new_root == operation_wal_empty_merkle_root());
     }
     if old_size == new_size {
         return proof.is_empty() && old_root == new_root;
