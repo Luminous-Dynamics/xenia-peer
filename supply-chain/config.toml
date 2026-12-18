@@ -2162,8 +2162,9 @@ version = "0.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustls-webpki]]
-version = "0.103.13"
+version = "0.103.17"
 criteria = "safe-to-deploy"
+notes = "Version-specific upstream delta review for the SPKI distrust fix; see docs/security/audits/tls-roots-and-tokio-2026.md."
 
 [[exemptions.rustversion]]
 version = "1.0.23"
@@ -2507,8 +2508,9 @@ version = "1.12.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tokio]]
-version = "1.53.0"
+version = "1.53.4"
 criteria = "safe-to-deploy"
+notes = "Version-specific upstream review of the AsyncFd I/O-safety fix and 1.53 LTS patch updates; see docs/security/audits/tls-roots-and-tokio-2026.md."
 
 [[exemptions.tokio-macros]]
 version = "2.7.1"
@@ -2816,12 +2818,14 @@ version = "1.2.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.webpki-root-certs]]
-version = "1.0.9"
+version = "1.0.12"
 criteria = "safe-to-deploy"
+notes = "Version-specific trust-store removal review (eMudhra and subsequently retired TLS roots); see docs/security/audits/tls-roots-and-tokio-2026.md."
 
 [[exemptions.webpki-roots]]
-version = "1.0.9"
+version = "1.0.12"
 criteria = "safe-to-deploy"
+notes = "Version-specific trust-store removal review (eMudhra and subsequently retired TLS roots); see docs/security/audits/tls-roots-and-tokio-2026.md."
 
 [[exemptions.wgpu]]
 version = "22.1.0"
