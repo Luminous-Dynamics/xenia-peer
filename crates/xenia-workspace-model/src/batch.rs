@@ -20,9 +20,11 @@ pub const MAX_BATCH_PARETO_ALTERNATIVES: usize = 128;
 pub enum BatchObjective {
     /// Minimize the sum of per-workspace estimated latency, then minimize the
     /// number of active provider/resources, then maximize residual headroom.
+    /// Soft region/provider ranks are applied only after latency ties.
     LatencyFirst,
     /// Minimize the number of active provider/resources, then aggregate
     /// latency, then maximize residual headroom.
+    /// Soft region/provider ranks are applied after active-resource and latency ties.
     PackFirst,
     /// Return all non-dominated complete assignments within the fixed bound.
     /// Dimensions: latency (min), active resources (min), residual headroom (max).
@@ -871,6 +873,37 @@ mod tests {
             alt.metrics.active_resource_count == 2
                 && alt.metrics.aggregate_latency_ms == 4
         }));
+    }
+
+    #[test]
+    fn soft_provider_preference_breaks_equal_objective_tie() {
+        let mut request = intent("workspace-a", demand(1_000, 1_000, 1));
+        request.preferences.preferred_providers =
+            vec!["provider-b".into(), "provider-a".into()];
+        let resources = vec![
+            resource("provider-a", "node-a", 2_000, 2_000, 2, 5),
+            resource("provider-b", "node-b", 2_000, 2_000, 2, 5),
+        ];
+        let decision = plan_batch(
+            &[request],
+            &resources,
+            "policy-v1",
+            NOW,
+            BatchObjective::LatencyFirst,
+        )
+        .unwrap();
+
+        let selected = decision.selected.unwrap();
+        assert_eq!(selected.assignments.len(), 1);
+        assert_eq!(
+            selected.assignments[0].resource.provider_id,
+            "provider-b"
+        );
+        assert_eq!(
+            selected.assignments[0].preferred_provider_rank,
+            0
+        );
+        assert_eq!(selected.metrics.aggregate_preferred_provider_rank, 0);
     }
 
     #[test]
