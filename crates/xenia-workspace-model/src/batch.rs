@@ -34,6 +34,8 @@ pub struct BatchAssignment {
     pub intent_id: String,
     pub resource: ResourceIdentity,
     pub estimated_latency_ms: Option<u32>,
+    pub preferred_region_rank: u32,
+    pub preferred_provider_rank: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,6 +44,8 @@ pub struct BatchMetrics {
     /// reported separately and can never look like a zero-latency candidate.
     pub aggregate_latency_ms: u64,
     pub unknown_latency_count: usize,
+    pub aggregate_preferred_region_rank: u64,
+    pub aggregate_preferred_provider_rank: u64,
     pub active_resource_count: usize,
     /// Sum of normalized free CPU, memory and GPU fractions over active
     /// resources. Greater values preserve more residual capacity.
@@ -100,6 +104,8 @@ struct CandidateRef {
     resource_index: usize,
     resource: ResourceIdentity,
     latency_ms: Option<u32>,
+    preferred_region_rank: u32,
+    preferred_provider_rank: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -302,6 +308,8 @@ pub fn plan_batch(
                     resource_index,
                     resource,
                     latency_ms: candidate.estimated_latency_ms,
+                    preferred_region_rank: candidate.preferred_region_rank,
+                    preferred_provider_rank: candidate.preferred_provider_rank,
                 }
             })
             .collect::<Vec<_>>();
@@ -433,6 +441,8 @@ impl Search<'_> {
                 intent_id: intent_id.clone(),
                 resource: candidate.resource,
                 estimated_latency_ms: candidate.latency_ms,
+                preferred_region_rank: candidate.preferred_region_rank,
+                preferred_provider_rank: candidate.preferred_provider_rank,
             });
 
             self.visit(workspace_index + 1)?;
@@ -448,7 +458,13 @@ impl Search<'_> {
     fn make_alternative(&self) -> BatchPlanAlternative {
         let mut aggregate_latency_ms = 0u64;
         let mut unknown_latency_count = 0usize;
+        let mut aggregate_preferred_region_rank = 0u64;
+        let mut aggregate_preferred_provider_rank = 0u64;
         for assignment in &self.current {
+            aggregate_preferred_region_rank = aggregate_preferred_region_rank
+                .saturating_add(u64::from(assignment.preferred_region_rank));
+            aggregate_preferred_provider_rank = aggregate_preferred_provider_rank
+                .saturating_add(u64::from(assignment.preferred_provider_rank));
             match assignment.estimated_latency_ms {
                 Some(latency) => {
                     aggregate_latency_ms =
@@ -482,6 +498,8 @@ impl Search<'_> {
             metrics: BatchMetrics {
                 aggregate_latency_ms,
                 unknown_latency_count,
+                aggregate_preferred_region_rank,
+                aggregate_preferred_provider_rank,
                 active_resource_count,
                 residual_headroom_ppm,
             },
@@ -549,6 +567,8 @@ fn compare_alternatives(
             .aggregate_latency_ms
             .cmp(&b.metrics.aggregate_latency_ms)
             .then_with(|| a.metrics.unknown_latency_count.cmp(&b.metrics.unknown_latency_count))
+            .then_with(|| a.metrics.aggregate_preferred_region_rank.cmp(&b.metrics.aggregate_preferred_region_rank))
+            .then_with(|| a.metrics.aggregate_preferred_provider_rank.cmp(&b.metrics.aggregate_preferred_provider_rank))
             .then_with(|| a.metrics.active_resource_count.cmp(&b.metrics.active_resource_count))
             .then_with(|| b.metrics.residual_headroom_ppm.cmp(&a.metrics.residual_headroom_ppm)),
         BatchObjective::PackFirst => a
@@ -557,6 +577,8 @@ fn compare_alternatives(
             .cmp(&b.metrics.active_resource_count)
             .then_with(|| a.metrics.aggregate_latency_ms.cmp(&b.metrics.aggregate_latency_ms))
             .then_with(|| a.metrics.unknown_latency_count.cmp(&b.metrics.unknown_latency_count))
+            .then_with(|| a.metrics.aggregate_preferred_region_rank.cmp(&b.metrics.aggregate_preferred_region_rank))
+            .then_with(|| a.metrics.aggregate_preferred_provider_rank.cmp(&b.metrics.aggregate_preferred_provider_rank))
             .then_with(|| b.metrics.residual_headroom_ppm.cmp(&a.metrics.residual_headroom_ppm)),
         BatchObjective::ParetoFrontier => Ordering::Equal,
     };
@@ -566,10 +588,14 @@ fn compare_alternatives(
 fn dominates_metrics(a: BatchMetrics, b: BatchMetrics) -> bool {
     let no_worse = a.aggregate_latency_ms <= b.aggregate_latency_ms
         && a.unknown_latency_count <= b.unknown_latency_count
+        && a.aggregate_preferred_region_rank <= b.aggregate_preferred_region_rank
+        && a.aggregate_preferred_provider_rank <= b.aggregate_preferred_provider_rank
         && a.active_resource_count <= b.active_resource_count
         && a.residual_headroom_ppm >= b.residual_headroom_ppm;
     let strictly_better = a.aggregate_latency_ms < b.aggregate_latency_ms
         || a.unknown_latency_count < b.unknown_latency_count
+        || a.aggregate_preferred_region_rank < b.aggregate_preferred_region_rank
+        || a.aggregate_preferred_provider_rank < b.aggregate_preferred_provider_rank
         || a.active_resource_count < b.active_resource_count
         || a.residual_headroom_ppm > b.residual_headroom_ppm;
     no_worse && strictly_better
