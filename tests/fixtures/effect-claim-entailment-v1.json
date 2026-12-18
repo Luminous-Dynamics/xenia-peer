@@ -1,0 +1,288 @@
+{
+  "schema": "xenia-effect-evidence-fixture-corpus-v1",
+  "status": "fixture_oracle_not_production_crypto",
+  "subject_fixture": {
+    "operation_id": "11111111111111111111111111111111",
+    "session_fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+    "operation_context_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+    "policy_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+    "assurance_tier": "A2StateChanging",
+    "authority_epoch": 7,
+    "lane": "WriteHostClipboard",
+    "direction": "ViewerToHost",
+    "resource_scope_digest": "5555555555555555555555555555555555555555555555555555555555555555",
+    "attempt_event_hash": "6666666666666666666666666666666666666666666666666666666666666666"
+  },
+  "trust_registry_fixture": [
+    {
+      "issuer_id": "policy",
+      "role": "PolicyEngine"
+    },
+    {
+      "issuer_id": "journal",
+      "role": "LocalJournal"
+    },
+    {
+      "issuer_id": "witness",
+      "role": "JournalWitness"
+    },
+    {
+      "issuer_id": "owner",
+      "role": "EffectOwner"
+    },
+    {
+      "issuer_id": "transport",
+      "role": "TransportAdapter"
+    },
+    {
+      "issuer_id": "peer",
+      "role": "PeerEndpoint"
+    },
+    {
+      "issuer_id": "app",
+      "role": "ApplicationObserver"
+    },
+    {
+      "issuer_id": "reconciler",
+      "role": "ReconciliationAuthority"
+    }
+  ],
+  "valid_cases": [
+    {
+      "id": "ECV-001",
+      "name": "local transport acceptance only",
+      "claims": [
+        "LocalTransportAccepted"
+      ],
+      "entailed": [
+        "LocalTransportAccepted"
+      ],
+      "not_entailed": [
+        "PeerReceived",
+        "ApplicationObserved"
+      ],
+      "expected": "Verified"
+    },
+    {
+      "id": "ECV-002",
+      "name": "peer receipt only",
+      "claims": [
+        "PeerReceived"
+      ],
+      "entailed": [
+        "PeerReceived"
+      ],
+      "not_entailed": [
+        "ApplicationObserved"
+      ],
+      "expected": "Verified"
+    },
+    {
+      "id": "ECV-003",
+      "name": "journal prefix anchor only",
+      "claims": [
+        "JournalPrefixAnchored"
+      ],
+      "entailed": [
+        "JournalPrefixAnchored"
+      ],
+      "not_entailed": [
+        "OwnerCommitted"
+      ],
+      "expected": "Verified"
+    },
+    {
+      "id": "ECV-004",
+      "name": "attempt witness exact inclusion",
+      "claims": [
+        "AttemptIndependentlyAnchored"
+      ],
+      "event_reference": "subject.attempt_event_hash",
+      "witness_inclusion_proof": "preverified",
+      "entailed": [
+        "AttemptIndependentlyAnchored",
+        "AttemptDurablyRecorded"
+      ],
+      "expected": "Verified"
+    },
+    {
+      "id": "ECV-005",
+      "name": "reconciled commit with exact owner receipt parent",
+      "claims": [
+        "OwnerCommitted",
+        "ReconciledCommitted"
+      ],
+      "parent": "ReconciledCommitted->OwnerCommitted",
+      "entailed": [
+        "OwnerCommitted",
+        "ReconciledCommitted"
+      ],
+      "expected": "Verified"
+    },
+    {
+      "id": "ECV-006",
+      "name": "unknown owner outcome remains unknown",
+      "claims": [
+        "OwnerOutcomeUnknown"
+      ],
+      "entailed": [
+        "OwnerOutcomeUnknown"
+      ],
+      "not_entailed": [
+        "OwnerCommitted",
+        "OwnerNotCommitted"
+      ],
+      "expected": "Verified"
+    },
+    {
+      "id": "ECV-007",
+      "name": "owner application observation remains observer-scoped",
+      "claims": [
+        "ApplicationObserved"
+      ],
+      "entailed": [
+        "ApplicationObserved"
+      ],
+      "not_entailed": [
+        "HumanPerceived",
+        "HumanUnderstood",
+        "UserConsented"
+      ],
+      "expected": "Verified"
+    }
+  ],
+  "negative_cases": [
+    {
+      "id": "ECV-101",
+      "name": "transport adapter tries to claim owner commit",
+      "mutation": "issuer_role",
+      "expected": "IssuerNotAuthorizedForClaim"
+    },
+    {
+      "id": "ECV-102",
+      "name": "transport acceptance promoted to peer receipt",
+      "mutation": "implicit_entailment",
+      "expected": "NoPromotion"
+    },
+    {
+      "id": "ECV-103",
+      "name": "peer receipt promoted to application observation",
+      "mutation": "implicit_entailment",
+      "expected": "NoPromotion"
+    },
+    {
+      "id": "ECV-104",
+      "name": "journal inclusion promoted to owner commit",
+      "mutation": "implicit_entailment",
+      "expected": "NoPromotion"
+    },
+    {
+      "id": "ECV-105",
+      "name": "claim uses sibling operation id",
+      "mutation": "operation_id",
+      "expected": "SubjectMismatch"
+    },
+    {
+      "id": "ECV-106",
+      "name": "same operation id but changed resource scope",
+      "mutation": "resource_scope_digest",
+      "expected": "SubjectMismatch"
+    },
+    {
+      "id": "ECV-107",
+      "name": "issuer id is not in trust registry",
+      "mutation": "issuer_id",
+      "expected": "UntrustedIssuer"
+    },
+    {
+      "id": "ECV-108",
+      "name": "registered key is bound to different issuer role",
+      "mutation": "issuer_role",
+      "expected": "IssuerRoleMismatch"
+    },
+    {
+      "id": "ECV-109",
+      "name": "expired claim",
+      "mutation": "freshness",
+      "expected": "StaleClaim"
+    },
+    {
+      "id": "ECV-110",
+      "name": "attempt claim lacks exact event reference",
+      "mutation": "event_reference",
+      "expected": "InvalidAttemptEventReference"
+    },
+    {
+      "id": "ECV-111",
+      "name": "attempt anchor lacks verified inclusion proof",
+      "mutation": "witness_inclusion_proof",
+      "expected": "WitnessProofNotPreverified"
+    },
+    {
+      "id": "ECV-112",
+      "name": "parent digest does not exist",
+      "mutation": "parent_digest",
+      "expected": "MissingParent"
+    },
+    {
+      "id": "ECV-113",
+      "name": "parent subject differs",
+      "mutation": "parent_subject",
+      "expected": "ParentSubjectMismatch"
+    },
+    {
+      "id": "ECV-114",
+      "name": "duplicate parent digest",
+      "mutation": "parent_digests",
+      "expected": "DuplicateOrUnsortedParent"
+    },
+    {
+      "id": "ECV-115",
+      "name": "cyclic provenance graph",
+      "mutation": "parent_graph",
+      "expected": "ProvenanceCycle"
+    },
+    {
+      "id": "ECV-116",
+      "name": "provenance depth exceeds 32",
+      "mutation": "parent_graph_depth",
+      "expected": "ProvenanceTooDeep"
+    },
+    {
+      "id": "ECV-117",
+      "name": "claim count exceeds 256",
+      "mutation": "claim_count",
+      "expected": "TooManyClaims"
+    },
+    {
+      "id": "ECV-118",
+      "name": "parent fanout exceeds 16",
+      "mutation": "parent_fanout",
+      "expected": "TooManyParents"
+    },
+    {
+      "id": "ECV-119",
+      "name": "committed and not-committed conflict",
+      "mutation": "terminal_outcomes",
+      "expected": "ConflictingOwnerOutcomes"
+    },
+    {
+      "id": "ECV-120",
+      "name": "timeout used to resolve unknown",
+      "mutation": "outcome_promotion",
+      "expected": "NoPromotion"
+    },
+    {
+      "id": "ECV-121",
+      "name": "reused challenge nonce",
+      "mutation": "freshness_nonce",
+      "expected": "StaleClaim"
+    },
+    {
+      "id": "ECV-122",
+      "name": "monotonic timestamps compared across domains",
+      "mutation": "clock_domain",
+      "expected": "FreshnessIndeterminate"
+    }
+  ]
+}
