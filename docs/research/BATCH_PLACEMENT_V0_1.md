@@ -191,7 +191,7 @@ Report separate correctness and performance axes:
 - search nodes, p50/p95/p99/max, CPU time, RSS, allocations and throughput;
 - regret of any future heuristic versus the exact oracle for cases inside the oracle's bound.
 
-Do not calculate a single unweighted "scheduler quality" score. Zero oversubscription, tenant/residency violations, and stale-resource selection are non-compensatory invariants.
+Do not calculate a single unweighted "scheduler quality" score. Zero oversubscription, tenant/residency violations, and stale-resource selection are non-compensatory invariants. For a future heuristic compared against the exact oracle, preregistered targets are: ≤1% relative aggregate-latency regret for latency-first; zero active-resource-count gap and ≤1% secondary latency regret for pack-first; and 100% exact Pareto-frontier objective-vector coverage. These are future acceptance targets, not current results. Any hard-constraint violation remains a hard failure regardless of regret.
 
 ## Industry comparison
 
