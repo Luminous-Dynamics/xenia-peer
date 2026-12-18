@@ -67,7 +67,7 @@ struct QualityRequest {
 
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct MetricObservation {
     metric: Metric,
     value: u64,
