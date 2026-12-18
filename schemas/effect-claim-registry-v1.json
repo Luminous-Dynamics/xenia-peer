@@ -1,0 +1,380 @@
+{
+  "schema": "xenia-effect-evidence-claim-registry-v1",
+  "status": "research_preregistered_unmeasured",
+  "version": "1.0.0",
+  "schema_uri": "https://xenia.luminous-dynamics.org/attestation/effect-claim/v1",
+  "canonical_operation_identity": "WAL OperationId([u8;16]); do not derive or translate a second evidence ID",
+  "claims": [
+    {
+      "type": "AuthorizationAdmitted",
+      "issuer_roles": [
+        "PolicyEngine"
+      ],
+      "minimum_evidence": [
+        "policy_decision_digest",
+        "exact_subject",
+        "policy_assigned_assurance_tier"
+      ],
+      "does_not_prove": [
+        "AttemptDurablyRecorded",
+        "OwnerCommitted",
+        "LocalTransportAccepted"
+      ]
+    },
+    {
+      "type": "AttemptDurablyRecorded",
+      "issuer_roles": [
+        "LocalJournal"
+      ],
+      "minimum_evidence": [
+        "exact_attempted_event_hash",
+        "verified_local_wal_chain"
+      ],
+      "does_not_prove": [
+        "AttemptIndependentlyAnchored",
+        "OwnerCommitted",
+        "OwnerOutcomeUnknown_resolved"
+      ]
+    },
+    {
+      "type": "AttemptIndependentlyAnchored",
+      "issuer_roles": [
+        "JournalWitness"
+      ],
+      "minimum_evidence": [
+        "exact_attempted_event_hash",
+        "accepted_witness_head",
+        "inclusion_proof",
+        "consistency_or_extension_proof"
+      ],
+      "does_not_prove": [
+        "OwnerCommitted",
+        "OwnerNotCommitted",
+        "PeerReceived",
+        "ApplicationObserved"
+      ]
+    },
+    {
+      "type": "JournalPrefixAnchored",
+      "issuer_roles": [
+        "JournalWitness"
+      ],
+      "minimum_evidence": [
+        "journal_head_sequence",
+        "journal_head_digest",
+        "witness_generation",
+        "append_only_consistency_proof"
+      ],
+      "does_not_prove": [
+        "OwnerCommitted",
+        "OwnerNotCommitted",
+        "ApplicationObserved"
+      ]
+    },
+    {
+      "type": "OwnerCommitted",
+      "issuer_roles": [
+        "EffectOwner"
+      ],
+      "minimum_evidence": [
+        "owner_receipt_digest",
+        "exact_operation_id",
+        "exact_attempt_event_hash",
+        "owner_contract_id"
+      ],
+      "does_not_prove": [
+        "PeerReceived",
+        "ApplicationObserved",
+        "HumanPerceived"
+      ]
+    },
+    {
+      "type": "OwnerNotCommitted",
+      "issuer_roles": [
+        "EffectOwner"
+      ],
+      "minimum_evidence": [
+        "definitive_owner_noncommit_receipt",
+        "exact_operation_id",
+        "exact_attempt_event_hash",
+        "owner_contract_id"
+      ],
+      "does_not_prove": [
+        "NoAttemptOccurred",
+        "ApplicationObserved"
+      ]
+    },
+    {
+      "type": "OwnerOutcomeUnknown",
+      "issuer_roles": [
+        "EffectOwner",
+        "LocalEffectCoordinator"
+      ],
+      "minimum_evidence": [
+        "ambiguity_reason_code",
+        "exact_operation_id",
+        "exact_attempt_event_hash"
+      ],
+      "does_not_prove": [
+        "OwnerCommitted",
+        "OwnerNotCommitted"
+      ]
+    },
+    {
+      "type": "LocalTransportAccepted",
+      "issuer_roles": [
+        "TransportAdapter"
+      ],
+      "minimum_evidence": [
+        "transport_acceptance_result",
+        "exact_envelope_digest",
+        "transport_adapter_id"
+      ],
+      "does_not_prove": [
+        "PeerReceived",
+        "ApplicationObserved",
+        "OwnerCommitted"
+      ]
+    },
+    {
+      "type": "PeerReceived",
+      "issuer_roles": [
+        "PeerEndpoint"
+      ],
+      "minimum_evidence": [
+        "authenticated_peer_receipt",
+        "exact_operation_id",
+        "exact_envelope_or_context_digest"
+      ],
+      "does_not_prove": [
+        "ApplicationObserved",
+        "HumanPerceived",
+        "OwnerCommitted"
+      ]
+    },
+    {
+      "type": "ApplicationObserved",
+      "issuer_roles": [
+        "ApplicationObserver"
+      ],
+      "minimum_evidence": [
+        "observer_contract_id",
+        "exact_operation_id",
+        "observation_boundary",
+        "observation_digest"
+      ],
+      "does_not_prove": [
+        "HumanPerceived",
+        "HumanUnderstood",
+        "UserConsented"
+      ]
+    },
+    {
+      "type": "ReconciledCommitted",
+      "issuer_roles": [
+        "ReconciliationAuthority"
+      ],
+      "minimum_evidence": [
+        "independent_owner_receipt",
+        "exact_unknown_operation_id",
+        "reconciliation_policy_id"
+      ],
+      "does_not_prove": [
+        "ApplicationObserved",
+        "HumanPerceived"
+      ]
+    },
+    {
+      "type": "ReconciledNotCommitted",
+      "issuer_roles": [
+        "ReconciliationAuthority"
+      ],
+      "minimum_evidence": [
+        "independent_owner_noncommit_receipt",
+        "exact_unknown_operation_id",
+        "reconciliation_policy_id"
+      ],
+      "does_not_prove": [
+        "NoAttemptOccurred",
+        "ApplicationObserved"
+      ]
+    },
+    {
+      "type": "ReconciledObserved",
+      "issuer_roles": [
+        "ReconciliationAuthority"
+      ],
+      "minimum_evidence": [
+        "independent_observer_receipt",
+        "exact_unknown_operation_id",
+        "reconciliation_policy_id"
+      ],
+      "does_not_prove": [
+        "HumanPerceived",
+        "HumanUnderstood",
+        "UserConsented"
+      ]
+    }
+  ],
+  "positive_entailment_rules": [
+    {
+      "id": "XEN-EVID-ENT-001",
+      "source": "AttemptIndependentlyAnchored",
+      "target": "AttemptDurablyRecorded",
+      "conditions": [
+        "same_exact_subject",
+        "parent_or_event_reference_is_exact_attempted_record",
+        "witness_inclusion_proof_valid",
+        "witness_generation_current_or_validly_extended"
+      ]
+    },
+    {
+      "id": "XEN-EVID-ENT-002",
+      "source": "ReconciledCommitted",
+      "target": "OwnerCommitted",
+      "conditions": [
+        "same_exact_subject",
+        "parent_owner_receipt_exists",
+        "parent_owner_receipt_signature_valid",
+        "issuer_has_reconciliation_authority",
+        "rule_set_enables_reconciliation_promotion"
+      ]
+    },
+    {
+      "id": "XEN-EVID-ENT-003",
+      "source": "ReconciledNotCommitted",
+      "target": "OwnerNotCommitted",
+      "conditions": [
+        "same_exact_subject",
+        "parent_owner_noncommit_receipt_exists",
+        "parent_receipt_signature_valid",
+        "issuer_has_reconciliation_authority",
+        "rule_set_enables_reconciliation_promotion"
+      ]
+    }
+  ],
+  "non_entailments": [
+    [
+      "LocalTransportAccepted",
+      "PeerReceived"
+    ],
+    [
+      "PeerReceived",
+      "ApplicationObserved"
+    ],
+    [
+      "ApplicationObserved",
+      "HumanPerceived"
+    ],
+    [
+      "ApplicationObserved",
+      "HumanUnderstood"
+    ],
+    [
+      "JournalPrefixAnchored",
+      "OwnerCommitted"
+    ],
+    [
+      "AttemptIndependentlyAnchored",
+      "OwnerCommitted"
+    ],
+    [
+      "AttemptIndependentlyAnchored",
+      "OwnerNotCommitted"
+    ],
+    [
+      "OwnerOutcomeUnknown",
+      "OwnerCommitted"
+    ],
+    [
+      "OwnerOutcomeUnknown",
+      "OwnerNotCommitted"
+    ],
+    [
+      "timeout",
+      "OwnerNotCommitted"
+    ],
+    [
+      "process_restart",
+      "OwnerNotCommitted"
+    ],
+    [
+      "transport_success",
+      "PeerReceived"
+    ],
+    [
+      "signature_valid",
+      "ClaimSemanticallyTrueWithoutIssuerPolicy"
+    ]
+  ],
+  "verifier_checks": [
+    "canonical_encoding",
+    "trusted_issuer_key_and_epoch",
+    "issuer_role_allowed_for_claim_type",
+    "signature_over_exact_payload_bytes",
+    "exact_operation_id_and_subject_match",
+    "policy_and_assurance_tier_binding",
+    "authority_epoch_and_resource_scope",
+    "event_and_witness_proof_binding",
+    "freshness_basis_and_clock_domain",
+    "parent_digest_and_dag_validation",
+    "closed_rule_set_version",
+    "terminal_owner_outcome_conflict_detection"
+  ],
+  "limits": {
+    "max_claims": 256,
+    "max_parents_per_claim": 16,
+    "max_graph_depth": 32,
+    "max_bundle_bytes": 262144,
+    "parents_sorted": true,
+    "duplicate_parent_digests_allowed": false,
+    "cycles_allowed": false
+  },
+  "conflict_policy": {
+    "owner_committed_vs_owner_not_committed": "Conflicting; reject verified terminal outcome and block further mutation until authorized reconciliation",
+    "unknown_vs_terminal": "Unknown is not silently overwritten; only exact-subject independently verified reconciliation can resolve it",
+    "duplicate_digest_different_payload": "Reject"
+  },
+  "result_model": {
+    "type": "EvidenceAssessment",
+    "outcomes": [
+      "Satisfied",
+      "Unsatisfied",
+      "Unknown",
+      "Conflicting"
+    ],
+    "missing_or_unverifiable": "never success",
+    "result_is_dispatch_capability": false
+  },
+  "boundaries": [
+    "Schema and registry do not verify signatures; a cryptographic provider and trust registry are required.",
+    "Issuer-role registration does not prove real-world honesty or physical measurement correctness.",
+    "A witness proves journal-prefix acceptance, not external owner truth.",
+    "Claim verification is not authorization; policy engine remains the decision owner.",
+    "No human perception, comprehension or consent claim is inferred from application observation."
+  ],
+  "standards_references": [
+    {
+      "name": "IETF RATS Architecture",
+      "id": "RFC 9334",
+      "url": "https://www.rfc-editor.org/rfc/rfc9334.html",
+      "use": "separate Attester, Verifier and Relying Party roles"
+    },
+    {
+      "name": "in-toto Attestation Statement v1",
+      "url": "https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md",
+      "use": "bind typed predicate to exact subject digest"
+    },
+    {
+      "name": "DSSE Envelope",
+      "url": "https://github.com/secure-systems-lab/dsse/blob/master/envelope.md",
+      "use": "standard signature envelope; not semantic authority"
+    },
+    {
+      "name": "Certificate Transparency v2",
+      "id": "RFC 9162",
+      "url": "https://www.rfc-editor.org/rfc/rfc9162.html",
+      "use": "Merkle inclusion and append-only consistency proof mechanics"
+    }
+  ]
+}
