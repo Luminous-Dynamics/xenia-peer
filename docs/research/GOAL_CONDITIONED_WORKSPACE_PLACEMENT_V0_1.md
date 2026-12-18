@@ -214,7 +214,7 @@ crates/xenia-workspace-model/tests/quality_evidence_contract.rs
 
 It is standard-library-only and does not add production exports or runtime behavior.
 
-It encodes a declared profile and a source-bound candidate observation. Before any measurement can qualify, the oracle checks exact binding to provider/resource identity, inventory generation, client/host class, codec, Xenia build, network path, resolution/frame rate, and quality condition. It checks observation freshness, source-authentication fixture state, raw trace digest shape, instrument calibration ID and calibration uncertainty.
+It encodes a declared profile and a source-bound candidate observation. Before any measurement can qualify, the oracle checks exact profile binding to provider/resource identity, inventory generation, client/host class, codec, Xenia build, network path, resolution/frame rate, and quality condition. Each metric carries its own source identity, observation time, source-authentication fixture state, raw trace digest, instrument calibration ID, sample count and calibration uncertainty.
 
 Each requested metric must occur exactly once, meet its minimum sample count, and use the metric-specific instrument and clock basis:
 - input-to-photon: photodiode or calibrated high-speed camera, on an external common clock;
@@ -224,4 +224,4 @@ Each requested metric must occur exactly once, meet its minimum sample count, an
 
 A measured hard-SLO breach on valid, matching evidence is REJECTED. Missing, duplicated, stale, future-dated, uncalibrated, under-sampled, or context-mismatched evidence is INDETERMINATE. Invalid context cannot be used to manufacture a false SLO rejection. The model does not cryptographically authenticate sources; source_authenticated is an explicit synthetic fixture seam.
 
-**Current qualification boundary:** 29 Rust integration tests are authored, not compiled or executed in this environment. The benchmark manifest records the test source and coverage. This remains a decision oracle, not a production quality estimator, path-measurement agent, or scheduler.
+**Current qualification boundary:** 30 Rust integration tests are authored, not compiled or executed in this environment. The benchmark manifest records the test source and coverage. This remains a decision oracle, not a production quality estimator, path-measurement agent, or scheduler.
