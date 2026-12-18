@@ -415,7 +415,7 @@ fn reserved_event_slots_for_state(state: OperationState) -> usize {
 /// The digest is an unkeyed local WAL-chain head. This value is not itself an
 /// authenticated anchor; callers must persist/authenticate it in a separate
 /// trust domain before relying on it for rollback detection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DurableOperationJournalHead {
     /// Authenticated session identity bound to the journal.
     pub session_fingerprint: [u8; 32],
