@@ -443,10 +443,11 @@ impl OperationJournalCheckpoint {
     /// Verify a deployment-specific freshness policy independently of signature validity.
     pub fn verify_freshness(
         &self,
+        trusted_host_public_key: &[u8; 32],
         now_unix_secs: u64,
         policy: OperationJournalCheckpointFreshnessPolicy,
     ) -> Result<(), OperationJournalCheckpointError> {
-        self.verify(&self.host_public_key)?;
+        self.verify(trusted_host_public_key)?;
         if self.timestamp_unix_secs > now_unix_secs.saturating_add(policy.max_future_skew_secs) {
             return Err(OperationJournalCheckpointError::CheckpointFromFuture {
                 checkpoint: self.timestamp_unix_secs,
@@ -818,6 +819,35 @@ impl OperationJournalWitnessBundle {
         Ok(())
     }
 
+    /// Verify quorum, host checkpoint freshness and witness timestamp skew.
+    pub fn verify_quorum_with_freshness(
+        &self,
+        expected_previous: Option<&OperationJournalCheckpoint>,
+        trusted_host_public_key: &[u8; 32],
+        trusted_witness_keys: &[[u8; 32]],
+        minimum_quorum: usize,
+        now_unix_secs: u64,
+        freshness: OperationJournalCheckpointFreshnessPolicy,
+    ) -> Result<(), OperationJournalCheckpointError> {
+        self.verify_quorum(
+            expected_previous,
+            trusted_host_public_key,
+            trusted_witness_keys,
+            minimum_quorum,
+        )?;
+        self.checkpoint
+            .verify_freshness(trusted_host_public_key, now_unix_secs, freshness)?;
+        let maximum_timestamp = now_unix_secs.saturating_add(freshness.max_future_skew_secs);
+        if self
+            .witnesses
+            .iter()
+            .any(|witness| witness.timestamp_unix_secs > maximum_timestamp)
+        {
+            return Err(OperationJournalCheckpointError::WitnessFromFuture);
+        }
+        Ok(())
+    }
+
     fn verify_transition(
         &self,
         trusted_host_public_key: &[u8; 32],
@@ -917,6 +947,9 @@ pub enum OperationJournalCheckpointError {
     /// Witness timestamp predates its checkpoint.
     #[error("operation WAL witness signature predates its checkpoint")]
     WitnessPredatesCheckpoint,
+    /// Witness timestamp is outside the caller's accepted future skew.
+    #[error("operation WAL witness signature timestamp is too far in the future")]
+    WitnessFromFuture,
     /// Duplicate witness keys were included.
     #[error("duplicate operation WAL witness key")]
     DuplicateWitness,
@@ -1048,7 +1081,7 @@ mod tests {
     fn merkle_consistency_proofs_cover_all_small_prefixes_and_boundaries() {
         for new_size in 1..=96 {
             let records = record_hashes(new_size);
-            for old_size in 1..=new_size {
+            for old_size in 0..=new_size {
                 let old_root = operation_wal_merkle_root(&records[..old_size]);
                 let new_root = operation_wal_merkle_root(&records);
                 let proof = operation_wal_consistency_path(&records, old_size as u64).unwrap();
@@ -1340,6 +1373,73 @@ mod tests {
                 &[witness.verifying_key().to_bytes()],
                 1,
             )
+            .unwrap();
+    }
+
+    #[test]
+    fn checkpoint_freshness_enforces_age_and_future_skew() {
+        let host = SigningKey::from_bytes(&[71; 32]);
+        let trusted = host.verifying_key().to_bytes();
+        let cp = checkpoint(&record_hashes(3), [8; 32], 301, &host, 1_000);
+        assert!(cp.verify_freshness(
+            &trusted,
+            1_010,
+            OperationJournalCheckpointFreshnessPolicy {
+                max_age_secs: Some(20),
+                max_future_skew_secs: 2,
+            },
+        ).is_ok());
+        assert!(matches!(
+            cp.verify_freshness(
+                &trusted,
+                1_100,
+                OperationJournalCheckpointFreshnessPolicy {
+                    max_age_secs: Some(30),
+                    max_future_skew_secs: 2,
+                },
+            ),
+            Err(OperationJournalCheckpointError::CheckpointTooOld { .. })
+        ));
+        assert!(matches!(
+            cp.verify_freshness(
+                &trusted,
+                900,
+                OperationJournalCheckpointFreshnessPolicy {
+                    max_age_secs: None,
+                    max_future_skew_secs: 2,
+                },
+            ),
+            Err(OperationJournalCheckpointError::CheckpointFromFuture { .. })
+        ));
+    }
+
+    #[test]
+    fn host_checkpoint_key_cannot_satisfy_independent_witness_quorum() {
+        let host = SigningKey::from_bytes(&[81; 32]);
+        let host_public_key = host.verifying_key().to_bytes();
+        let initial = checkpoint(&record_hashes(5), [9; 32], 401, &host, 100);
+        let mut bundle = OperationJournalWitnessBundle::new(
+            None,
+            initial,
+            None,
+            &host_public_key,
+        ).unwrap();
+        assert_eq!(
+            bundle.sign_with(&host, &host_public_key, 101),
+            Err(OperationJournalCheckpointError::WitnessKeyEqualsHostKey)
+        );
+    }
+
+    #[test]
+    fn empty_checkpoint_extends_to_nonempty_checkpoint() {
+        let host = SigningKey::from_bytes(&[91; 32]);
+        let trusted = host.verifying_key().to_bytes();
+        let empty = checkpoint(&[], [10; 32], 501, &host, 100);
+        let records = record_hashes(5);
+        let nonempty = checkpoint(&records, [10; 32], 501, &host, 101);
+        let proof = operation_wal_consistency_path(&records, 0).unwrap();
+        assert!(proof.is_empty());
+        verify_operation_journal_checkpoint_extension(&empty, &nonempty, &proof, &trusted)
             .unwrap();
     }
 
