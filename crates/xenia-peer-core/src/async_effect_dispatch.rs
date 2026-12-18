@@ -752,7 +752,7 @@ impl TransportDispatchGate {
             ..DispatchRecoveryState::default()
         };
         for snapshot in projection.snapshots() {
-            let request = dispatch_request_from_snapshot(*snapshot)?;
+            let request = dispatch_request_from_snapshot(*snapshot, journal_instance_id)?;
             match snapshot.state {
                 EvidenceState::Admitted => {
                     if request.authority_epoch != authority_epoch {
@@ -1376,6 +1376,7 @@ mod tests {
             direction,
             context_digest,
             authority_epoch,
+            journal_instance_id: [0; 16],
         }
     }
 
@@ -2355,6 +2356,7 @@ mod tests {
                 direction: DispatchDirection::HostToViewer,
                 context_digest,
                 authority_epoch: 7,
+                journal_instance_id: [0; 16],
             };
             let permit = gate
                 .prepare_after_admission(request)
@@ -2427,6 +2429,7 @@ mod tests {
                     direction: DispatchDirection::HostToViewer,
                     context_digest,
                     authority_epoch: 7,
+                    journal_instance_id: [0; 16],
                 })
                 .unwrap_or_else(|error| panic!("prepare {sequence} failed: {error:?}")),
             );
