@@ -64,6 +64,8 @@ struct Claim {
     issuer_id: u8,
     issuer_role: IssuerRole,
     parent_digests: Vec<[u8; 32]>,
+    event_reference: Option<[u8; 32]>,
+    witness_proof_preverified: bool,
     fresh: bool,
 }
 
@@ -74,7 +76,9 @@ enum VerifyError {
     DuplicateClaimDigest,
     DuplicateOrUnsortedParent,
     MissingParent,
-    ParentSubjectMismatch,
+    SubjectMismatch,
+    InvalidAttemptEventReference,
+    WitnessProofNotPreverified,
     ProvenanceCycle,
     ProvenanceTooDeep,
     UntrustedIssuer,
@@ -184,7 +188,7 @@ fn verify_claim_bundle(
     let mut by_digest = HashMap::with_capacity(claims.len());
     for claim in claims {
         if claim.subject != *expected_subject {
-            return Err(VerifyError::ParentSubjectMismatch);
+            return Err(VerifyError::SubjectMismatch);
         }
         if claim.parent_digests.len() > MAX_PARENTS {
             return Err(VerifyError::TooManyParents);
@@ -204,7 +208,7 @@ fn verify_claim_bundle(
         if !claim.fresh {
             return Err(VerifyError::StaleClaim);
         }
-        if matches!(
+        let attempt_bound = matches!(
             claim.claim_type,
             ClaimType::AttemptDurablyRecorded
                 | ClaimType::AttemptIndependentlyAnchored
@@ -214,9 +218,17 @@ fn verify_claim_bundle(
                 | ClaimType::ReconciledCommitted
                 | ClaimType::ReconciledNotCommitted
                 | ClaimType::ReconciledObserved
-        ) && expected_subject.attempt_event_hash.is_none()
+        );
+        if attempt_bound
+            && (expected_subject.attempt_event_hash.is_none()
+                || claim.event_reference != expected_subject.attempt_event_hash)
         {
-            return Err(VerifyError::MissingAttemptReference);
+            return Err(VerifyError::InvalidAttemptEventReference);
+        }
+        if matches!(claim.claim_type, ClaimType::AttemptIndependentlyAnchored)
+            && !claim.witness_proof_preverified
+        {
+            return Err(VerifyError::WitnessProofNotPreverified);
         }
         if by_digest.insert(claim.digest, claim).is_some() {
             return Err(VerifyError::DuplicateClaimDigest);
@@ -263,13 +275,12 @@ fn verify_claim_bundle(
         entailed_claims.insert(claim.claim_type);
         match claim.claim_type {
             ClaimType::AttemptIndependentlyAnchored => {
-                let has_exact_durable_parent = claim.parent_digests.iter().any(|digest| {
-                    by_digest.get(digest).is_some_and(|parent| {
-                        parent.claim_type == ClaimType::AttemptDurablyRecorded
-                            && parent.subject == claim.subject
-                    })
-                });
-                if has_exact_durable_parent {
+                // The witness inclusion/consistency proof is represented here
+                // as an already-verified premise. Production code must verify
+                // the witness signature, root, inclusion path and subject.
+                if claim.witness_proof_preverified
+                    && claim.event_reference == claim.subject.attempt_event_hash
+                {
                     entailed_claims.insert(ClaimType::AttemptDurablyRecorded);
                 }
             }
@@ -347,6 +358,25 @@ fn claim(
         issuer_id,
         issuer_role,
         parent_digests: parents,
+        event_reference: if matches!(
+            claim_type,
+            ClaimType::AttemptDurablyRecorded
+                | ClaimType::AttemptIndependentlyAnchored
+                | ClaimType::OwnerCommitted
+                | ClaimType::OwnerNotCommitted
+                | ClaimType::OwnerOutcomeUnknown
+                | ClaimType::ReconciledCommitted
+                | ClaimType::ReconciledNotCommitted
+                | ClaimType::ReconciledObserved
+        ) {
+            subject().attempt_event_hash
+        } else {
+            None
+        },
+        witness_proof_preverified: matches!(
+            claim_type,
+            ClaimType::AttemptIndependentlyAnchored | ClaimType::JournalPrefixAnchored
+        ),
         fresh: true,
     }
 }
@@ -416,7 +446,7 @@ fn independent_attempt_anchor_entails_durable_attempt_only_with_exact_parent() {
 }
 
 #[test]
-fn witness_anchor_without_durable_event_parent_does_not_promote_attempt() {
+fn exact_witness_inclusion_entails_durable_attempt_without_redundant_parent_claim() {
     let anchored = claim(
         2,
         ClaimType::AttemptIndependentlyAnchored,
@@ -426,7 +456,23 @@ fn witness_anchor_without_durable_event_parent_does_not_promote_attempt() {
     );
     let verified = verify_claim_bundle(&subject(), &[anchored], &trusted_issuers()).unwrap();
     assert!(verified.contains(ClaimType::AttemptIndependentlyAnchored));
-    assert!(!verified.contains(ClaimType::AttemptDurablyRecorded));
+    assert!(verified.contains(ClaimType::AttemptDurablyRecorded));
+}
+
+#[test]
+fn witness_anchor_without_verified_inclusion_proof_is_rejected() {
+    let mut anchored = claim(
+        2,
+        ClaimType::AttemptIndependentlyAnchored,
+        3,
+        IssuerRole::JournalWitness,
+        vec![],
+    );
+    anchored.witness_proof_preverified = false;
+    assert_eq!(
+        verify_claim_bundle(&subject(), &[anchored], &trusted_issuers()).err(),
+        Some(VerifyError::WitnessProofNotPreverified)
+    );
 }
 
 #[test]
@@ -483,7 +529,7 @@ fn subject_substitution_is_rejected_even_when_operation_id_matches() {
     changed.subject.resource_scope_digest = [0x99; 32];
     assert_eq!(
         verify_claim_bundle(&subject(), &[changed], &trusted_issuers()).err(),
-        Some(VerifyError::ParentSubjectMismatch)
+        Some(VerifyError::SubjectMismatch)
     );
 }
 
