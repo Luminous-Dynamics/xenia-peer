@@ -646,5 +646,46 @@
     "automatic_migration",
     "production_readiness_claim",
     "sota_superiority_claim"
+  ],
+  "industry_comparators": [
+    {
+      "name": "Kubernetes Scheduling Framework",
+      "reference": "https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/",
+      "capability": "Filter/Score/Reserve/Permit/Bind plugin pipeline",
+      "comparison": "Compare only on equivalent resource snapshots and profile constraints."
+    },
+    {
+      "name": "Kubernetes Gang Scheduling",
+      "reference": "https://kubernetes.io/docs/concepts/scheduling-eviction/gang-scheduling/",
+      "status": "Beta since v1.37",
+      "capability": "All-or-nothing or minimum-count PodGroup scheduling",
+      "comparison": "Xenia batch all-or-nothing is not novel relative to this capability."
+    },
+    {
+      "name": "Kubernetes Topology-Aware Workload Scheduling",
+      "reference": "https://kubernetes.io/docs/concepts/scheduling-eviction/topology-aware-scheduling/",
+      "status": "Beta since v1.38",
+      "capability": "PodGroup placement constrained to a topology domain",
+      "comparison": "Topology-domain placement is a required future comparator, not an Xenia result."
+    },
+    {
+      "name": "Nomad",
+      "reference": "https://developer.hashicorp.com/nomad/docs/concepts/scheduling/how-scheduling-works",
+      "capability": "Feasibility then ranking; bin packing/affinity; optimistic allocation plan queue",
+      "comparison": "Compare resource packing, plan conflicts and replan churn."
+    },
+    {
+      "name": "OpenStack Placement",
+      "reference": "https://docs.openstack.org/api-ref/placement/",
+      "capability": "Resource-provider/consumer generations; stale concurrent writes return conflict",
+      "comparison": "Reuse generation/CAS semantics; compare exact provider allocation lifecycle."
+    },
+    {
+      "name": "IEEE INFOCOM 2026 GOIF study",
+      "reference": "https://ieeexplore.ieee.org/abstract/document/11571526",
+      "doi": "10.1109/INFOCOM59046.2026.11571526",
+      "capability": "Two-state Markov source over unreliable wireless; AoI alone insufficient to characterize actuation error",
+      "comparison": "Theory motivation only, not a remote-desktop performance comparison."
+    }
   ]
 }
