@@ -1,0 +1,195 @@
+{
+  "schema": "xenia-goal-conditioned-quantile-confidence/v0.1",
+  "workstream": "XENIA-QOE-STAT-001",
+  "issue": 584,
+  "status": "preregistered_unmeasured",
+  "claim_ceiling": "Test-only raw-sample point estimate and distribution-free order-statistic CI model; not compiled/run, no instrument/source authentication or production statistical guarantees.",
+  "reference_model": {
+    "source": "crates/xenia-workspace-model/tests/quality_quantile_confidence.rs",
+    "test_count": 13,
+    "dependencies": [],
+    "production_api_changes": false,
+    "empirical_quantile": "nearest-rank: one-based rank ceil(p*n)",
+    "interval_method": "order statistics with Binomial(n,p) coverage; equal tails each <= alpha/2; full range fallback only when exact coverage meets requested confidence",
+    "binomial_numeric_method": "mode-centred recurrence in f64, normalized probability vector; no normal approximation",
+    "maximum_samples": 1000000,
+    "assumptions": [
+      "independent observations",
+      "same-distribution samples within one metric stratum",
+      "continuous-distribution order-statistic coverage"
+    ],
+    "non_guarantees": [
+      "source signature authentication",
+      "instrument certification",
+      "independence detection",
+      "non-stationarity detection",
+      "dropped-sample detection",
+      "arbitrary-precision arithmetic",
+      "production numerical guarantees"
+    ]
+  },
+  "independent_reference_fixtures": [
+    {
+      "quantile": "p99",
+      "n": 1000,
+      "confidence": 0.95,
+      "lower_rank": 983,
+      "upper_rank": 997,
+      "achieved_confidence": 0.9760947635
+    },
+    {
+      "quantile": "p99",
+      "n": 299,
+      "confidence": 0.95,
+      "lower_rank": 1,
+      "upper_rank": 299,
+      "achieved_confidence": 0.9504637434
+    },
+    {
+      "quantile": "p99",
+      "n": 298,
+      "confidence": 0.95,
+      "expected": "no_finite_interval",
+      "full_range_coverage": 0.9499633771
+    },
+    {
+      "quantile": "p95",
+      "n": 59,
+      "confidence": 0.95,
+      "lower_rank": 1,
+      "upper_rank": 59,
+      "achieved_confidence": 0.9515054748
+    },
+    {
+      "quantile": "p99",
+      "n": 459,
+      "confidence": 0.99,
+      "lower_rank": 1,
+      "upper_rank": 459,
+      "achieved_confidence": 0.9900790258
+    }
+  ],
+  "metric_rules": [
+    "Do not pool samples across profile/client/host/path/codec/instrument/calibration strata.",
+    "Report achieved confidence, ranks, sample denominator and interval width.",
+    "Repeated observations are not independent scenario counts.",
+    "Insufficient sample support is INDETERMINATE, never an inferred percentile."
+  ],
+  "benchmark_sizes": [
+    1000,
+    10000,
+    100000
+  ],
+  "performance_metrics": [
+    "runtime_p50_p95_p99",
+    "allocations",
+    "rss",
+    "peak_memory"
+  ],
+  "scenarios": [
+    {
+      "id": "QCI-001",
+      "quantile": "p99",
+      "sample_count": 1000,
+      "confidence_basis_points": 9500,
+      "kind": "rank_ci",
+      "expected": "expected ranks 983..997 and achieved coverage >=95%"
+    },
+    {
+      "id": "QCI-002",
+      "quantile": "p99",
+      "sample_count": 299,
+      "confidence_basis_points": 9500,
+      "kind": "minimum_finite_interval",
+      "expected": "full sample range accepted with achieved coverage >=95%"
+    },
+    {
+      "id": "QCI-003",
+      "quantile": "p99",
+      "sample_count": 298,
+      "confidence_basis_points": 9500,
+      "kind": "insufficient_samples",
+      "expected": "no finite exact interval; return indeterminate"
+    },
+    {
+      "id": "QCI-004",
+      "quantile": "p95",
+      "sample_count": 59,
+      "confidence_basis_points": 9500,
+      "kind": "minimum_finite_interval",
+      "expected": "full sample range accepted with achieved coverage >=95%"
+    },
+    {
+      "id": "QCI-005",
+      "quantile": "p99",
+      "sample_count": 459,
+      "confidence_basis_points": 9900,
+      "kind": "minimum_finite_interval",
+      "expected": "full sample range accepted with achieved coverage >=99%"
+    },
+    {
+      "id": "QCI-006",
+      "quantile": "p50",
+      "sample_count": 10,
+      "confidence_basis_points": 9500,
+      "kind": "nearest_rank",
+      "expected": "empirical rank equals ceil(p*n)"
+    },
+    {
+      "id": "QCI-007",
+      "quantile": "p99",
+      "sample_count": 1000,
+      "confidence_basis_points": 9500,
+      "kind": "permutation",
+      "expected": "same interval under input reorder"
+    },
+    {
+      "id": "QCI-008",
+      "quantile": "p99",
+      "sample_count": 1000,
+      "confidence_basis_points": 9500,
+      "kind": "ties",
+      "expected": "all-equal sample produces point interval"
+    },
+    {
+      "id": "QCI-009",
+      "quantile": "p99",
+      "sample_count": 1000,
+      "confidence_basis_points": 9500,
+      "kind": "isolated_outlier",
+      "expected": "single maximum does not replace nearest-rank p99"
+    },
+    {
+      "id": "QCI-010",
+      "quantile": "p99",
+      "sample_count": 0,
+      "confidence_basis_points": 9500,
+      "kind": "empty",
+      "expected": "reject empty sample input"
+    },
+    {
+      "id": "QCI-011",
+      "quantile": "p0",
+      "sample_count": 10,
+      "confidence_basis_points": 9500,
+      "kind": "invalid_quantile",
+      "expected": "reject p=0 and p=1 boundaries"
+    },
+    {
+      "id": "QCI-012",
+      "quantile": "p99",
+      "sample_count": 10,
+      "confidence_basis_points": 0,
+      "kind": "invalid_confidence",
+      "expected": "reject confidence=0 or confidence=1"
+    },
+    {
+      "id": "QCI-013",
+      "quantile": "p99",
+      "sample_count": 10,
+      "confidence_basis_points": 9500,
+      "kind": "immutability",
+      "expected": "do not mutate caller sample buffer"
+    }
+  ]
+}
