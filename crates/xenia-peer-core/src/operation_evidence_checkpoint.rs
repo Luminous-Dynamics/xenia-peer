@@ -1443,6 +1443,89 @@ mod tests {
         assert!(proof.is_empty());
         verify_operation_journal_checkpoint_extension(&empty, &nonempty, &proof, &trusted)
             .unwrap();
+        let empty_root = operation_wal_empty_merkle_root();
+        assert!(verify_operation_wal_consistency_path(0, 0, &empty_root, &empty_root, &[]));
+        assert!(!verify_operation_wal_consistency_path(0, 0, &empty_root, &[17; 32], &[]));
+    }
+
+    #[test]
+    fn witness_quorum_freshness_checks_both_checkpoint_and_witness_times() {
+        let host = SigningKey::from_bytes(&[101; 32]);
+        let host_public_key = host.verifying_key().to_bytes();
+        let witness = SigningKey::from_bytes(&[102; 32]);
+        let initial = checkpoint(&record_hashes(7), [11; 32], 601, &host, 2_000);
+        let mut bundle = OperationJournalWitnessBundle::new(
+            None,
+            initial,
+            None,
+            &host_public_key,
+        )
+        .unwrap();
+        bundle.sign_with(&witness, &host_public_key, 2_001).unwrap();
+        let trusted_witness = [witness.verifying_key().to_bytes()];
+        let policy = OperationJournalCheckpointFreshnessPolicy {
+            max_age_secs: Some(20),
+            max_future_skew_secs: 2,
+        };
+        bundle
+            .verify_quorum_with_freshness(
+                None,
+                &host_public_key,
+                &trusted_witness,
+                1,
+                2_010,
+                policy,
+            )
+            .unwrap();
+        assert!(matches!(
+            bundle.verify_quorum_with_freshness(
+                None,
+                &host_public_key,
+                &trusted_witness,
+                1,
+                2_100,
+                policy,
+            ),
+            Err(OperationJournalCheckpointError::CheckpointTooOld { .. })
+        ));
+    }
+
+    #[test]
+    fn duplicate_and_untrusted_witness_signatures_are_rejected() {
+        let host = SigningKey::from_bytes(&[111; 32]);
+        let host_public_key = host.verifying_key().to_bytes();
+        let witness = SigningKey::from_bytes(&[112; 32]);
+        let untrusted_witness = SigningKey::from_bytes(&[113; 32]);
+        let initial = checkpoint(&record_hashes(4), [12; 32], 701, &host, 3_000);
+        let mut bundle = OperationJournalWitnessBundle::new(
+            None,
+            initial,
+            None,
+            &host_public_key,
+        )
+        .unwrap();
+        bundle.sign_with(&witness, &host_public_key, 3_001).unwrap();
+        let trusted = [witness.verifying_key().to_bytes()];
+        let duplicate = bundle.witnesses[0].clone();
+        bundle.witnesses.push(duplicate);
+        assert_eq!(
+            bundle.verify_quorum(None, &host_public_key, &trusted, 1),
+            Err(OperationJournalCheckpointError::DuplicateWitness)
+        );
+        bundle.witnesses.truncate(1);
+        assert_eq!(
+            bundle.verify_quorum(
+                None,
+                &host_public_key,
+                &[untrusted_witness.verifying_key().to_bytes()],
+                1,
+            ),
+            Err(OperationJournalCheckpointError::UntrustedWitness)
+        );
+        assert_eq!(
+            bundle.verify_quorum(None, &host_public_key, &trusted, 0),
+            Err(OperationJournalCheckpointError::ZeroWitnessQuorum)
+        );
     }
 
 }
