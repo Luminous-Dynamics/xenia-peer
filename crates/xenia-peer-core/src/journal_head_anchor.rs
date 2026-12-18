@@ -328,6 +328,11 @@ pub fn verify_journal_head<W: JournalHeadWitness>(
     journal: &DurableOperationEvidenceJournal,
     witness: &W,
 ) -> Result<(JournalHeadVerification, JournalHeadCheckpoint), JournalHeadAnchorError> {
+    if !journal.verify_operation_chain() {
+        return Err(JournalHeadAnchorError::Journal(
+            DurableOperationJournalError::ReplayDivergence,
+        ));
+    }
     let candidate = journal.head_candidate();
     let existing = witness.load(candidate.session_fingerprint)?;
     match existing {
@@ -589,6 +594,11 @@ pub fn advance_checkpoint_after_external_verification<W: JournalHeadWitness>(
     witness: &W,
     expected_generation: u64,
 ) -> Result<JournalHeadAdvanceReceipt, JournalHeadAnchorError> {
+    if !journal.verify_operation_chain() {
+        return Err(JournalHeadAnchorError::Journal(
+            DurableOperationJournalError::ReplayDivergence,
+        ));
+    }
     let candidate = journal.head_candidate();
     let previous = witness
         .load(candidate.session_fingerprint)?
