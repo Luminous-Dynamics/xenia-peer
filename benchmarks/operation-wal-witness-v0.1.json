@@ -16,7 +16,9 @@
     "maximum_records": 32768,
     "record_hash_memory_bytes_at_max": 1048576,
     "maximum_proof_nodes": 64,
-    "maximum_witnesses": 64
+    "maximum_witnesses": 64,
+    "continuity_only_not_semantic_validation": true,
+    "durable_witness_state_store": false
   },
   "invariants": {
     "checkpoint_binds_session_clock_wal_sequence_wal_head_merkle_root_and_operation_highwater": true,
@@ -213,6 +215,34 @@
       "id": "WIT-035",
       "name": "maximum-wal-record-count",
       "expected": "ProofNodeAndMemoryBoundsRespected"
+    },
+    {
+      "id": "WIT-036",
+      "name": "consistency-proof-does-not-attest-suffix-semantics",
+      "expected": "ContinuityOnlyNoSemanticClaim",
+      "assert": [
+        "old-prefix-preserved",
+        "suffix-state-replay-not-claimed",
+        "semantic-witness-requires-record-bodies"
+      ]
+    },
+    {
+      "id": "WIT-037",
+      "name": "two-competing-children-of-one-retained-witness-head",
+      "expected": "DurableWitnessStoreAcceptsAtMostOneChild",
+      "assert": [
+        "atomic-compare-and-swap-retained-head",
+        "competing-child-rejected"
+      ]
+    },
+    {
+      "id": "WIT-038",
+      "name": "witness-process-crash-before-and-after-head-sync",
+      "expected": "NoAcknowledgementBeforeDurableHead",
+      "assert": [
+        "sync-new-head-before-acceptance-response",
+        "restart-recovers-single-monotonic-head"
+      ]
     }
   ],
   "current_test_coverage": {
@@ -299,7 +329,9 @@
     "witness_roundtrip_latency_separate_from_local_crypto": true,
     "report_witness_independence_model": true,
     "report_unavailable_witness_policy": true,
-    "distinguish_test_model_from_remote_multi_process_results": true
+    "distinguish_test_model_from_remote_multi_process_results": true,
+    "record_witness_store_fsync_and_cas_latency": true,
+    "separate_continuity_witness_from_semantic_witness": true
   },
   "industry_comparison": {
     "certificate_transparency": "Compare Merkle consistency proof sizes and verifier cost to RFC 9162's append-only tree construction; no claim of protocol compatibility.",
