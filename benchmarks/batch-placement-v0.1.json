@@ -351,9 +351,34 @@
       "class": "bounds",
       "name": "six workspaces and twelve resources exceed search-node budget",
       "expected": "SearchNodeLimitExceeded and no partial assignment"
+    },
+    {
+      "id": "BPL-035",
+      "class": "topology",
+      "name": "rack/zone/NUMA topology placement requirement",
+      "expected": "not implemented in v0.1; report as unsupported/deferred and never imply topology compliance"
+    },
+    {
+      "id": "BPL-036",
+      "class": "gang-semantics",
+      "name": "minimum-count partial gang requirement",
+      "expected": "not implemented in v0.1; reject as unsupported rather than treating all-or-nothing as equivalent"
+    },
+    {
+      "id": "BPL-037",
+      "class": "gang-semantics",
+      "name": "all-or-nothing complete batch requirement",
+      "expected": "assign every workspace or return all as unassigned"
     }
   ],
   "comparators": [
+    {
+      "name": "Kubernetes Scheduler Framework and Workload APIs",
+      "comparison_boundary": "Filter/Score/Reserve/Permit/Bind plus PodGroup gang feasibility, minimum-count semantics, shared ResourceClaims, preemption and topology domains",
+      "maturity_note": "Gang Scheduling documented beta in v1.37; Topology-Aware Workload Scheduling documented beta in v1.38",
+      "direct_performance_comparison": "not yet",
+      "xenia_v0_1_parity": "all-or-nothing group feasibility only; no minimum-count gang lifecycle, topology placement, preemption or ResourceClaim integration"
+    },
     {
       "name": "Kubernetes Scheduler Framework",
       "boundary": "Filter/Score/Reserve/Permit/Bind phases with same eligible node snapshots and aggregate resource requests",
@@ -390,7 +415,10 @@
       "distributed reservation atomicity",
       "provider provisioning correctness",
       "production availability or fairness",
-      "comparative performance superiority"
+      "comparative performance superiority",
+      "Kubernetes Gang Scheduling or Topology-Aware Workload Scheduling feature parity",
+      "NUMA/rack/zone/topology-aware placement",
+      "minimum-count gang lifecycle, preemption or shared ResourceClaims"
     ]
   },
   "harness": {
