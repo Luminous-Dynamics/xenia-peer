@@ -312,6 +312,10 @@ pub struct OperationJournalCheckpoint {
 }
 
 /// Domain-separated signing bytes for a checkpoint.
+///
+/// The inputs are distinct signed fields, kept explicit to make the canonical
+/// message layout auditable rather than hiding it behind a generic serializer.
+#[allow(clippy::too_many_arguments)]
 pub fn operation_journal_checkpoint_message(
     session_fingerprint: &[u8; 32],
     clock_domain: u64,
@@ -1072,8 +1076,10 @@ mod tests {
     #[test]
     fn merkle_root_is_stable_and_domain_separated() {
         let records = record_hashes(8);
-        assert_eq!(operation_wal_merkle_root(&records), operation_wal_merkle_root(&records));
-        assert_ne!(operation_wal_merkle_root(&records), operation_wal_empty_merkle_root());
+        let first_root = operation_wal_merkle_root(&records);
+        let repeated_root = operation_wal_merkle_root(&records);
+        assert_eq!(first_root, repeated_root);
+        assert_ne!(first_root, operation_wal_empty_merkle_root());
         let mut changed = records.clone();
         changed[3][0] ^= 1;
         assert_ne!(operation_wal_merkle_root(&records), operation_wal_merkle_root(&changed));
@@ -1527,5 +1533,36 @@ mod tests {
             Err(OperationJournalCheckpointError::ZeroWitnessQuorum)
         );
     }
+
+    #[test]
+    fn witness_timestamp_too_far_in_future_is_rejected() {
+        let host = SigningKey::from_bytes(&[121; 32]);
+        let host_public_key = host.verifying_key().to_bytes();
+        let witness = SigningKey::from_bytes(&[122; 32]);
+        let initial = checkpoint(&record_hashes(6), [13; 32], 801, &host, 4_000);
+        let mut bundle = OperationJournalWitnessBundle::new(
+            None,
+            initial,
+            None,
+            &host_public_key,
+        )
+        .unwrap();
+        bundle.sign_with(&witness, &host_public_key, 4_100).unwrap();
+        assert_eq!(
+            bundle.verify_quorum_with_freshness(
+                None,
+                &host_public_key,
+                &[witness.verifying_key().to_bytes()],
+                1,
+                4_010,
+                OperationJournalCheckpointFreshnessPolicy {
+                    max_age_secs: None,
+                    max_future_skew_secs: 5,
+                },
+            ),
+            Err(OperationJournalCheckpointError::WitnessFromFuture)
+        );
+    }
+
 
 }
