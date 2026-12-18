@@ -471,6 +471,50 @@
         "wal_replay_marks_unknown",
         "no_remote_receipt_inferred"
       ]
+    },
+    {
+      "id": "AED-038",
+      "name": "live-dispatch-capability-bound-to-open-WAL-instance",
+      "expected": "SameWriterOnly",
+      "assert": [
+        "journal_instance_id_minted_on_open",
+        "token_and_projection_bind_instance_id",
+        "second_open_writer_rejected_even_if_WAL_bytes_match",
+        "gate_failed_closed_on_writer_substitution"
+      ]
+    },
+    {
+      "id": "AED-039",
+      "name": "explicit_pre_attempt_cancel_releases_reservation_without_new_identity",
+      "expected": "SameOperationRepreparable",
+      "assert": [
+        "Attempted_not_written",
+        "WAL_operation_remains_Admitted",
+        "same_operation_record_returns_to_recovered_unattempted",
+        "new_token_uses_same_operation_id_and_sequence"
+      ]
+    },
+    {
+      "id": "AED-040",
+      "name": "preappend_validation_failure_does_not_strand_admission",
+      "expected": "SafeRetryOrFailClosed",
+      "assert": [
+        "clock_regression_precedes_file_mutation",
+        "capability_reservation_released_when_journal_healthy",
+        "same_operation_can_be_prepared_again"
+      ]
+    },
+    {
+      "id": "AED-041",
+      "name": "failed_NotCommitted_compensation_fails_gate_closed",
+      "expected": "NoFurtherGateAdmission",
+      "assert": [
+        "Attempted_sync_succeeds",
+        "dispatch_gate_rejects_after_revoke",
+        "NotCommitted_append_fails",
+        "gate_phase_becomes_failed_closed",
+        "journal_requires_reopen_and_recovery"
+      ]
     }
   ],
   "benchmark_matrix": {
@@ -698,6 +742,19 @@
       "Committed": "The named operation owner confirms its defined local commit point. If the owner is the transport adapter, local API acceptance is only local transport acceptance and does not imply peer receipt, remote application or user observation.",
       "NotCommitted": "The named owner definitively proves its local commit point was not crossed.",
       "Unknown": "The outcome is ambiguous; gate and WAL both retain UNKNOWN, blocking subsequent protected mutations until independently verified reconciliation."
-    }
+    },
+    "journal_instance_binding": {
+      "purpose": "Prevent substituting a second open or copied WAL writer between token issuance, prepare, Attempted and outcome persistence.",
+      "construction": "random process-local 128-bit id assigned at DurableOperationEvidenceJournal::open",
+      "binding": [
+        "VerifiedAdmittedOperation",
+        "VerifiedOperationJournalProjection",
+        "DispatchRequest",
+        "DispatchInner"
+      ],
+      "behavior": "Permits and projections are valid only with the exact open journal instance that minted them; reopen creates a new ID and requires a new projection/gate.",
+      "not_a_security_claim": "This is an in-process handle identity, not a signed external witness or filesystem rollback anchor."
+    },
+    "cancel_semantics": "A prepared permit must be explicitly cancelled through cancel_prepared_with_wal to release its capability reservation. The exact WAL operation stays Admitted and the same operation record is returned to RecoveredNotAttempted; dropping a permit without this API intentionally strands the in-process reservation until journal reopen, failing closed."
   }
 }
