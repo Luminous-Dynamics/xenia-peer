@@ -1254,10 +1254,11 @@ impl ModelCapabilityJournal {
         &mut self,
         capability: ModelAdmissionCapability,
     ) -> Result<(), ModelCapabilityError> {
-        if self.failed_closed
-            || capability.journal_instance_id != self.journal_instance_id
-        {
+        if self.failed_closed {
             return Err(ModelCapabilityError::GateFailedClosed);
+        }
+        if capability.journal_instance_id != self.journal_instance_id {
+            return Err(ModelCapabilityError::WriterInstanceMismatch);
         }
         let operation = self
             .operations
