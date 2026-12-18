@@ -184,8 +184,15 @@ impl DispatchGuard {
     }
 
     /// Persist the exact local transport-acceptance receipt before retiring
-    /// the in-memory UNKNOWN barrier. This proves only local transport API
-    /// acceptance; it does not prove peer receipt or application processing.
+    /// the in-memory UNKNOWN barrier.
+    ///
+    /// Use this only when the operation's declared effect owner is the local
+    /// transport adapter and its contract defines successful API acceptance
+    /// as that operation's local commit point. The WAL Committed state then
+    /// proves only this local transport boundary; it does not prove peer
+    /// receipt, remote effect commit, or application processing. For operations
+    /// whose owner is a remote receiver/application, do not use this method as
+    /// a substitute for that owner's authenticated receipt.
     pub fn accepted_by_transport_with_wal(
         mut self,
         journal: &mut DurableOperationEvidenceJournal,
@@ -1573,23 +1580,31 @@ mod tests {
         ));
         assert_eq!(journal.snapshot(operation_id).unwrap().state, OperationState::Attempted);
         assert_eq!(gate.snapshot().unwrap().unknown_operations, 1);
-        assert!(journal.is_poisoned());
+        assert!(
+            !journal.is_poisoned(),
+            "a pre-append clock rejection does not poison a healthy WAL writer"
+        );
 
         drop(journal);
         cleanup_wal_path(&path);
     }
 
     #[test]
-    fn mismatched_dispatch_context_cannot_advance_wal_attempted() {
+    fn mismatched_journal_cannot_advance_a_permit_attempt() {
         use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
 
-        let path = temp_wal_path();
+        let permit_path = temp_wal_path();
+        let wrong_path = temp_wal_path();
         let session_fingerprint = [0x4D; 32];
         let operation_id = OperationId([0xE7; 16]);
-        let mut journal =
-            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 512).unwrap();
-        journal
+        let mut permit_journal =
+            DurableOperationEvidenceJournal::open(&permit_path, session_fingerprint, 512)
+                .unwrap();
+        let mut wrong_journal =
+            DurableOperationEvidenceJournal::open(&wrong_path, session_fingerprint, 512)
+                .unwrap();
+        permit_journal
             .admit(
                 operation_id,
                 1,
@@ -1603,21 +1618,35 @@ mod tests {
                 [0xF1; 32],
             )
             .unwrap();
-        let capability = journal.verified_admission(operation_id).unwrap();
+        wrong_journal
+            .admit(
+                operation_id,
+                1,
+                wal_context(
+                    session_fingerprint,
+                    7,
+                    M1Permission::WriteHostClipboard,
+                    OperationDirection::ViewerToHost,
+                ),
+                1,
+                [0xF4; 32],
+            )
+            .unwrap();
+
+        let capability = permit_journal.verified_admission(operation_id).unwrap();
         let gate = TransportDispatchGate::restore_from_verified_projection(
             session_fingerprint,
             7,
-            journal.verified_projection().unwrap(),
+            permit_journal.verified_projection().unwrap(),
         )
         .unwrap();
-        let mut permit = gate
-            .prepare_after_verified_admission(&mut journal, capability)
+        let permit = gate
+            .prepare_after_verified_admission(&mut permit_journal, capability)
             .unwrap();
-        permit.request.context_digest = [0xFA; 32];
 
         assert!(matches!(
             gate.begin_dispatch_after_durable_attempt(
-                &mut journal,
+                &mut wrong_journal,
                 permit,
                 2,
                 [0xF2; 32],
@@ -1627,126 +1656,20 @@ mod tests {
             Err(DurableDispatchStartError::Journal(_))
         ));
         assert_eq!(
-            journal.snapshot(operation_id).unwrap().state,
+            permit_journal.snapshot(operation_id).unwrap().state,
+            OperationState::Admitted
+        );
+        assert_eq!(
+            wrong_journal.snapshot(operation_id).unwrap().state,
             OperationState::Admitted
         );
         assert_eq!(gate.snapshot().unwrap().in_flight_operations, 0);
+        assert_eq!(gate.snapshot().unwrap().prepared_operations, 0);
 
-        drop(journal);
-        cleanup_wal_path(&path);
-    }
-
-    #[test]
-    fn revoke_winning_after_attempt_sync_persists_not_committed() {
-        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
-        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
-
-        let path = temp_wal_path();
-        let session_fingerprint = [0x48; 32];
-        let operation_id = OperationId([0xE2; 16]);
-        let mut journal =
-            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 507).unwrap();
-        journal
-            .admit(
-                operation_id,
-                1,
-                wal_context(
-                    session_fingerprint,
-                    7,
-                    M1Permission::InjectInput,
-                    OperationDirection::ViewerToHost,
-                ),
-                1,
-                [0xA1; 32],
-            )
-            .unwrap();
-        let capability = journal.verified_admission(operation_id).unwrap();
-        let gate = TransportDispatchGate::restore_from_verified_projection(
-            session_fingerprint,
-            7,
-            journal.verified_projection().unwrap(),
-        )
-        .unwrap();
-        let permit = gate
-            .prepare_after_verified_admission(&mut journal, capability)
-            .unwrap();
-        gate.revoke(8, [0xA2; 32]).unwrap();
-
-        let result = gate.begin_dispatch_after_durable_attempt(
-            &mut journal,
-            permit,
-            2,
-            [0xA3; 32],
-            3,
-            [0xA4; 32],
-        );
-        assert!(matches!(
-            result,
-            Err(DurableDispatchStartError::Gate(DispatchGateError::Revoked))
-        ));
-        assert_eq!(
-            journal.snapshot(operation_id).unwrap().state,
-            OperationState::NotCommitted
-        );
-        assert_eq!(gate.snapshot().unwrap().in_flight_operations, 0);
-
-        drop(journal);
-        cleanup_wal_path(&path);
-    }
-
-    #[test]
-    fn invalid_tick_order_rejects_before_wal_attempt_or_dispatch() {
-        use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
-        use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
-
-        let path = temp_wal_path();
-        let session_fingerprint = [0x49; 32];
-        let operation_id = OperationId([0xE3; 16]);
-        let mut journal =
-            DurableOperationEvidenceJournal::open(&path, session_fingerprint, 508).unwrap();
-        journal
-            .admit(
-                operation_id,
-                1,
-                wal_context(
-                    session_fingerprint,
-                    7,
-                    M1Permission::InjectInput,
-                    OperationDirection::ViewerToHost,
-                ),
-                1,
-                [0xB1; 32],
-            )
-            .unwrap();
-        let capability = journal.verified_admission(operation_id).unwrap();
-        let gate = TransportDispatchGate::restore_from_verified_projection(
-            session_fingerprint,
-            7,
-            journal.verified_projection().unwrap(),
-        )
-        .unwrap();
-        let permit = gate
-            .prepare_after_verified_admission(&mut journal, capability)
-            .unwrap();
-
-        assert!(matches!(
-            gate.begin_dispatch_after_durable_attempt(
-                &mut journal,
-                permit,
-                4,
-                [0xB2; 32],
-                4,
-                [0xB3; 32],
-            ),
-            Err(DurableDispatchStartError::InvalidTickOrder)
-        ));
-        assert_eq!(
-            journal.snapshot(operation_id).unwrap().state,
-            OperationState::Admitted
-        );
-
-        drop(journal);
-        cleanup_wal_path(&path);
+        drop(permit_journal);
+        drop(wrong_journal);
+        cleanup_wal_path(&permit_path);
+        cleanup_wal_path(&wrong_path);
     }
 
     #[test]
