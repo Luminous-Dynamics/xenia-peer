@@ -337,5 +337,396 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "AuthorizationAdmitted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "PolicyEngine"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "AttemptDurablyRecorded"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "LocalJournal"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "AttemptIndependentlyAnchored"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "JournalWitness"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "JournalPrefixAnchored"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "JournalWitness"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "OwnerCommitted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "EffectOwner"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "OwnerNotCommitted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "EffectOwner"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "LocalTransportAccepted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "TransportAdapter"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "PeerReceived"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "PeerEndpoint"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "ApplicationObserved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "ApplicationObserver"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "ReconciledCommitted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "ReconciliationAuthority"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "ReconciledNotCommitted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "ReconciliationAuthority"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "ReconciledObserved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "const": "ReconciliationAuthority"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "const": "OwnerOutcomeUnknown"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "issuer": {
+            "properties": {
+              "role": {
+                "enum": [
+                  "EffectOwner",
+                  "LocalEffectCoordinator"
+                ]
+              }
+            },
+            "required": [
+              "role"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "enum": [
+              "AttemptDurablyRecorded",
+              "AttemptIndependentlyAnchored",
+              "OwnerCommitted",
+              "OwnerNotCommitted",
+              "OwnerOutcomeUnknown",
+              "ReconciledCommitted",
+              "ReconciledNotCommitted",
+              "ReconciledObserved"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "eventReference"
+        ],
+        "properties": {
+          "subject": {
+            "required": [
+              "attemptEventHash"
+            ],
+            "properties": {
+              "attemptEventHash": {
+                "$ref": "#/$defs/digest32"
+              }
+            }
+          },
+          "eventReference": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "enum": [
+              "AttemptIndependentlyAnchored",
+              "JournalPrefixAnchored"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "eventReference"
+        ],
+        "properties": {
+          "eventReference": {
+            "required": [
+              "witnessGeneration",
+              "witnessHeadDigest"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "claimType": {
+            "enum": [
+              "ReconciledCommitted",
+              "ReconciledNotCommitted",
+              "ReconciledObserved"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "parentClaimDigests": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
