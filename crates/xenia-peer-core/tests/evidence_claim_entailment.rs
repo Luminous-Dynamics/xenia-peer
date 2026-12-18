@@ -656,6 +656,113 @@ fn absent_policy_obligation_is_unknown_not_success() {
     assert_eq!(verified.subject(), &subject());
 }
 
+
+#[test]
+fn parent_with_changed_operation_subject_is_rejected() {
+    let mut parent = claim(
+        1,
+        ClaimType::AttemptDurablyRecorded,
+        2,
+        IssuerRole::LocalJournal,
+        vec![],
+    );
+    parent.subject.operation_id = [0x99; 16];
+    let child = claim(
+        2,
+        ClaimType::AttemptIndependentlyAnchored,
+        3,
+        IssuerRole::JournalWitness,
+        vec![[1; 32]],
+    );
+    assert_eq!(
+        verify_claim_bundle(&subject(), &[parent, child], &trusted_issuers()).err(),
+        Some(VerifyError::ParentSubjectMismatch)
+    );
+}
+
+#[test]
+fn provenance_graph_over_maximum_depth_is_rejected() {
+    let mut claims = Vec::new();
+    for index in 0..=(MAX_DEPTH as u8) {
+        let digest_byte = index + 1;
+        let parents = if index == 0 {
+            vec![]
+        } else {
+            vec![[index; 32]]
+        };
+        claims.push(claim(
+            digest_byte,
+            ClaimType::AttemptDurablyRecorded,
+            2,
+            IssuerRole::LocalJournal,
+            parents,
+        ));
+    }
+    assert_eq!(
+        verify_claim_bundle(&subject(), &claims, &trusted_issuers()).err(),
+        Some(VerifyError::ProvenanceTooDeep)
+    );
+}
+
+#[test]
+fn provenance_graph_over_maximum_claim_count_is_rejected() {
+    let claims: Vec<_> = (0..=(MAX_CLAIMS as u16))
+        .map(|index| {
+            claim(
+                (index % 255) as u8,
+                ClaimType::LocalTransportAccepted,
+                5,
+                IssuerRole::TransportAdapter,
+                vec![],
+            )
+        })
+        .collect();
+    assert_eq!(
+        verify_claim_bundle(&subject(), &claims, &trusted_issuers()).err(),
+        Some(VerifyError::TooManyClaims)
+    );
+}
+
+#[test]
+fn claim_with_too_many_parents_is_rejected() {
+    let parents = (1..=(MAX_PARENTS as u8 + 1))
+        .map(|value| [value; 32])
+        .collect();
+    let overfull = claim(
+        250,
+        ClaimType::AttemptIndependentlyAnchored,
+        3,
+        IssuerRole::JournalWitness,
+        parents,
+    );
+    assert_eq!(
+        verify_claim_bundle(&subject(), &[overfull], &trusted_issuers()).err(),
+        Some(VerifyError::TooManyParents)
+    );
+}
+
+#[test]
+fn duplicate_claim_digest_with_different_payload_is_rejected() {
+    let first = claim(
+        1,
+        ClaimType::LocalTransportAccepted,
+        5,
+        IssuerRole::TransportAdapter,
+        vec![],
+    );
+    let second = claim(
+        1,
+        ClaimType::PeerReceived,
+        6,
+        IssuerRole::PeerEndpoint,
+        vec![],
+    );
+    assert_eq!(
+        verify_claim_bundle(&subject(), &[first, second], &trusted_issuers()).err(),
+        Some(VerifyError::DuplicateClaimDigest)
+    );
+}
+
 #[test]
 fn owner_reconciliation_requires_exact_parent_receipt() {
     let owner = claim(1, ClaimType::OwnerCommitted, 4, IssuerRole::EffectOwner, vec![]);
