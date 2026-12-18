@@ -1565,4 +1565,22 @@ mod tests {
     }
 
 
+    #[test]
+    fn maximum_wal_size_keeps_consistency_proofs_within_the_bound() {
+        let records = record_hashes(32_768);
+        let old_size = 32_767_u64;
+        let old_root = operation_wal_merkle_root(&records[..old_size as usize]);
+        let new_root = operation_wal_merkle_root(&records);
+        let proof = operation_wal_consistency_path(&records, old_size)
+            .unwrap_or_else(|error| panic!("maximum-size proof generation failed: {error:?}"));
+        assert!(proof.len() <= MAX_OPERATION_WAL_PROOF_NODES);
+        assert!(verify_operation_wal_consistency_path(
+            old_size,
+            records.len() as u64,
+            &old_root,
+            &new_root,
+            &proof,
+        ));
+    }
+
 }
