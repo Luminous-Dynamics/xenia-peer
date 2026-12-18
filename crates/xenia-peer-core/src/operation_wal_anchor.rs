@@ -199,6 +199,22 @@ impl OperationWalAnchor {
         Ok(())
     }
 
+    /// Verify a freshly retained startup anchor and its exact local WAL prefix.
+    ///
+    /// This is the fail-closed recovery gate: it applies freshness and witness
+    /// policy before checking that the current on-disk WAL still includes the
+    /// independently retained prefix.
+    pub fn verify_startup(
+        &self,
+        journal: &DurableOperationEvidenceJournal,
+        policy: &OperationWalAnchorPolicy,
+        now_unix_secs: u64,
+    ) -> Result<(), OperationWalAnchorError> {
+        self.verify(policy, now_unix_secs)?;
+        journal.verify_anchored_prefix(&self.head)?;
+        Ok(())
+    }
+
     /// Verify that this anchor's exact witnessed prefix exists in the supplied
     /// local journal and that the on-disk terminal head still matches the open
     /// writer.
@@ -461,7 +477,7 @@ mod tests {
             .verify(&policy, 110)
             .unwrap_or_else(|error| panic!("retained anchor invalid: {error:?}"));
         assert!(matches!(
-            anchor.verify_local_prefix(&restored, &policy, 110),
+            anchor.verify_local_prefix(&restored, &policy),
             Err(OperationWalAnchorError::Journal(
                 DurableOperationJournalError::AnchorAheadOfJournal { .. }
             ))
