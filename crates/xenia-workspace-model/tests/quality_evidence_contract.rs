@@ -111,6 +111,8 @@ enum Disposition {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Reason {
     EmptyProfile,
+    DuplicateRequirement,
+    InvalidRequirementSampleCount,
     ProfileMismatch,
     ProviderMismatch,
     ResourceMismatch,
@@ -209,6 +211,15 @@ fn evaluate(
 
     if request.requirements.is_empty() {
         reasons.insert(Reason::EmptyProfile);
+    }
+    let mut requested_metrics = BTreeSet::new();
+    for requirement in &request.requirements {
+        if requirement.minimum_samples == 0 {
+            reasons.insert(Reason::InvalidRequirementSampleCount);
+        }
+        if !requested_metrics.insert(requirement.metric) {
+            reasons.insert(Reason::DuplicateRequirement);
+        }
     }
 
     if request.profile_id != observation.profile_id
@@ -738,4 +749,23 @@ fn provider_resource_and_client_identity_are_bound() {
             Disposition::Indeterminate
         );
     }
+}
+#[test]
+fn duplicate_profile_metric_requirements_fail_closed() {
+    let mut req = request();
+    req.requirements.push(req.requirements[0]);
+    let verdict = evaluate(&req, &observation());
+    assert_eq!(verdict.disposition, Disposition::Indeterminate);
+    assert!(verdict.reasons.contains(&Reason::DuplicateRequirement));
+}
+
+#[test]
+fn zero_sample_requirement_is_an_invalid_profile() {
+    let mut req = request();
+    req.requirements[0].minimum_samples = 0;
+    let verdict = evaluate(&req, &observation());
+    assert_eq!(verdict.disposition, Disposition::Indeterminate);
+    assert!(verdict
+        .reasons
+        .contains(&Reason::InvalidRequirementSampleCount));
 }
