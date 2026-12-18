@@ -202,13 +202,18 @@ impl OperationWalAnchor {
     /// Verify that this anchor's exact witnessed prefix exists in the supplied
     /// local journal and that the on-disk terminal head still matches the open
     /// writer.
+    ///
+    /// This validates historical signatures/quorum but does not impose the
+    /// current-anchor freshness window. At startup, call verify first to enforce
+    /// freshness. When advancing from an older retained anchor, verify_successor
+    /// applies freshness to the new candidate while preserving the old anchor
+    /// as the rollback baseline.
     pub fn verify_local_prefix(
         &self,
         journal: &DurableOperationEvidenceJournal,
         policy: &OperationWalAnchorPolicy,
-        now_unix_secs: u64,
     ) -> Result<(), OperationWalAnchorError> {
-        self.verify(policy, now_unix_secs)?;
+        self.verify_integrity(policy)?;
         journal.verify_anchored_prefix(&self.head)?;
         Ok(())
     }
@@ -227,7 +232,7 @@ impl OperationWalAnchor {
         policy: &OperationWalAnchorPolicy,
         now_unix_secs: u64,
     ) -> Result<(), OperationWalAnchorError> {
-        self.verify_local_prefix(journal, policy, now_unix_secs)?;
+        self.verify_local_prefix(journal, policy)?;
         self.verify_successor(candidate, policy, now_unix_secs)?;
         if candidate.head != journal.head_candidate() {
             return Err(OperationWalAnchorError::CandidateNotCurrentJournalHead);
@@ -400,7 +405,7 @@ mod tests {
             .verify(&policy, 110)
             .unwrap_or_else(|error| panic!("anchor verify failed: {error:?}"));
         anchor
-            .verify_local_prefix(&journal, &policy, 110)
+            .verify_local_prefix(&journal, &policy)
             .unwrap_or_else(|error| panic!("local prefix verify failed: {error:?}"));
 
         let mut altered = anchor.clone();
