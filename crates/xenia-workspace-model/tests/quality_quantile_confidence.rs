@@ -185,6 +185,7 @@ fn p99_with_1000_samples_returns_order_statistic_interval() {
     assert_eq!(result.lower, 982);
     assert_eq!(result.upper, 996);
     assert!(result.achieved_confidence >= 0.95);
+    assert!((result.achieved_confidence - 0.976_094_763_5).abs() < 1e-8);
     assert_eq!(result.sample_count, 1_000);
 }
 
@@ -197,6 +198,7 @@ fn p99_at_minimum_finite_sample_count_uses_full_range() {
     assert_eq!(result.lower, 0);
     assert_eq!(result.upper, 298);
     assert!(result.achieved_confidence >= 0.95);
+    assert!((result.achieved_confidence - 0.950_463_743_4).abs() < 1e-8);
 }
 
 #[test]
@@ -215,6 +217,7 @@ fn p95_at_minimum_finite_sample_count_is_supported() {
     assert_eq!(result.lower_rank, 1);
     assert_eq!(result.upper_rank, 59);
     assert!(result.achieved_confidence >= 0.95);
+    assert!((result.achieved_confidence - 0.951_505_474_8).abs() < 1e-8);
 }
 
 #[test]
@@ -291,6 +294,7 @@ fn p99_at_99_percent_confidence_requires_more_than_the_95_percent_minimum() {
     let samples: Vec<u64> = (0..459).collect();
     let result = exact_quantile_interval(&samples, 9_900, 9_900).unwrap();
     assert!(result.achieved_confidence >= 0.99);
+    assert!((result.achieved_confidence - 0.990_079_025_8).abs() < 1e-8);
 }
 
 #[test]
