@@ -908,7 +908,28 @@ impl TransportDispatchGate {
         if not_committed_at_ticks <= attempted_at_ticks {
             return Err(DurableDispatchStartError::InvalidTickOrder);
         }
-        let operation_id = permit.request.operation_id;
+        if permit.gate_id != self.gate_id || !Arc::ptr_eq(&permit.inner, &self.inner) {
+            return Err(DurableDispatchStartError::Gate(
+                DispatchGateError::ForeignPermit,
+            ));
+        }
+        let request = permit.request;
+        let evidence_direction = match request.direction {
+            DispatchDirection::HostToViewer => EvidenceDirection::HostToViewer,
+            DispatchDirection::ViewerToHost => EvidenceDirection::ViewerToHost,
+        };
+        journal
+            .validate_dispatch_binding(
+                request.operation_id,
+                request.operation_sequence,
+                request.session_fingerprint,
+                request.lane,
+                evidence_direction,
+                request.authority_epoch,
+                request.context_digest,
+            )
+            .map_err(DurableDispatchStartError::Journal)?;
+        let operation_id = request.operation_id;
         journal
             .mark_attempted(operation_id, attempted_at_ticks, attempted_evidence_digest)
             .map_err(DurableDispatchStartError::Journal)?;
