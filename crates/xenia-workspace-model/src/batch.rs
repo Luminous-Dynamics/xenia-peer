@@ -6,8 +6,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    NodeHealth, ObservationEvidenceRef, PlanDecision, PlannerError, PlacementCandidate,
-    ResourceIdentity, ResourceObservation, ResourceVector, WorkspaceIntent, plan,
+    PlanDecision, PlannerError, ResourceIdentity, ResourceObservation, ResourceVector,
+    WorkspaceIntent, plan,
 };
 
 pub const MAX_BATCH_WORKSPACES: usize = 6;
@@ -103,7 +103,6 @@ struct CandidateRef {
 
 #[derive(Clone, Debug)]
 struct ResourceState {
-    identity: ResourceIdentity,
     capacity: ResourceVector,
     initial_free: ResourceVector,
 }
@@ -174,7 +173,6 @@ pub fn plan_batch(
         let index = resources.len();
         resource_indices.insert(identity.clone(), index);
         resources.push(ResourceState {
-            identity,
             capacity: observation.capacity,
             initial_free: ResourceVector {
                 cpu_millicores: observation
@@ -407,12 +405,16 @@ impl Search<'_> {
         &mut self,
         candidate: BatchPlanAlternative,
     ) -> Result<(), BatchPlannerError> {
-        if self
-            .frontier
-            .iter()
-            .any(|existing| dominates_metrics(existing.metrics, candidate.metrics))
-        {
-            return Ok(());
+        for existing in &mut self.frontier {
+            if existing.metrics == candidate.metrics {
+                if alternative_tiebreak(&candidate, existing) == Ordering::Less {
+                    *existing = candidate;
+                }
+                return Ok(());
+            }
+            if dominates_metrics(existing.metrics, candidate.metrics) {
+                return Ok(());
+            }
         }
         self.frontier
             .retain(|existing| !dominates_metrics(candidate.metrics, existing.metrics));
@@ -511,7 +513,7 @@ fn alternative_tiebreak(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Objective, PlacementPreferences};
+    use crate::{NodeHealth, Objective, PlacementPreferences};
 
     const NOW: u64 = 10_000;
 
@@ -625,7 +627,7 @@ mod tests {
     fn pack_first_uses_one_resource_when_aggregate_capacity_allows() {
         let resources = vec![
             resource("provider-a", "shared", 2_000, 2_000, 2, 5),
-            resource("provider-a", "spare", 2_000, 2_000, 2, 1),
+            resource("provider-a", "spare", 2_000, 2_000, 2, 10),
         ];
         let intents = vec![
             intent("workspace-a", demand(1_000, 1_000, 1)),
