@@ -78,7 +78,7 @@ pub struct DispatchRequest {
     /// Current authority/rekey epoch independently checked by the caller.
     pub authority_epoch: u64,
     /// Private identity of the exact open WAL writer that issued this request.
-    journal_instance_id: [u8; 16],
+    pub(crate) journal_instance_id: [u8; 16],
 }
 
 /// Opaque, non-cloneable permit for one transport-dispatch admission.
@@ -2526,6 +2526,7 @@ mod tests {
                 direction: DispatchDirection::HostToViewer,
                 context_digest,
                 authority_epoch: 7,
+                journal_instance_id: [0; 16],
             })
             .err(),
             Some(DispatchGateError::OperationCapacityFull)
