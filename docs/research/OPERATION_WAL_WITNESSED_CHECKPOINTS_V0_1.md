@@ -48,6 +48,19 @@ The initial checkpoint is a trust-on-first-use event. It must be explicitly pinn
 
 The host and witness keys must not be the same. The API rejects a witness signature made by the host checkpoint key. In a real deployment, keys must also be assigned to separate administrative and infrastructure trust domains. Three witness keys on one VM under one administrator do not create meaningful independence.
 
+## What consistency proves — and what it does not
+
+A Merkle consistency proof establishes that the exact leaves committed by the earlier checkpoint remain a prefix of the candidate tree. It does not reveal the new suffix records, validate their Bincode encoding, replay their operation-state transitions, or prove that the new records represent authorized effects. The witness can attest append-only continuity while making no claim about the semantic validity of the new suffix.
+
+This separation matters under host-key compromise. A compromised host key can sign a candidate tree whose prefix is consistent but whose newly appended leaves do not represent a valid Xenia operation WAL. The proof still prevents rewriting the previously witnessed prefix; it does not make the new records truthful.
+
+There are two distinct witness profiles:
+
+- **Continuity witness (implemented here):** verifies the pinned host signature, session/clock identity, monotonic checkpoint fields, final-leaf inclusion and exact Merkle consistency from its own retained checkpoint. It signs only that the new commitment extends the prior commitment.
+- **Semantic WAL witness (not implemented):** receives a privacy-reviewed suffix containing the necessary record bodies, validates each frame and record hash, replays the stage/state machine, verifies sequence and previous-hash links, checks operation-sequence and lifecycle invariants, and only then countersigns. A deployment must assess whether disclosing operation identifiers, permission lanes, logical ticks and resource/context digests to independent witnesses is acceptable. Raw payloads remain prohibited.
+
+A deployed witness also needs a durable, atomic state transition. Before countersigning it must compare the candidate's previous checkpoint with its own stored head, prevent two competing children of the same retained head from both being accepted, and sync the new head before acknowledging acceptance. This PR provides stateless proof and bundle verification primitives; it does not implement that persistent service/state store. M-of-N signatures without retained witness state and checkpoint gossip do not, by themselves, eliminate split views.
+
 ## Industry comparison
 
 | System | Established technique | Xenia adaptation |
