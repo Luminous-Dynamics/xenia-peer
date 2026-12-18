@@ -219,10 +219,10 @@ fn verify_claim_bundle(
                 | ClaimType::ReconciledNotCommitted
                 | ClaimType::ReconciledObserved
         );
-        if attempt_bound
-            && (expected_subject.attempt_event_hash.is_none()
-                || claim.event_reference != expected_subject.attempt_event_hash)
-        {
+        if attempt_bound && expected_subject.attempt_event_hash.is_none() {
+            return Err(VerifyError::MissingAttemptReference);
+        }
+        if attempt_bound && claim.event_reference != expected_subject.attempt_event_hash {
             return Err(VerifyError::InvalidAttemptEventReference);
         }
         if matches!(claim.claim_type, ClaimType::AttemptIndependentlyAnchored)
@@ -241,7 +241,7 @@ fn verify_claim_bundle(
                 .get(parent_digest)
                 .ok_or(VerifyError::MissingParent)?;
             if parent.subject != claim.subject {
-                return Err(VerifyError::ParentSubjectMismatch);
+                return Err(VerifyError::SubjectMismatch);
             }
         }
     }
