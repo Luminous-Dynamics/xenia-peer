@@ -1713,4 +1713,3 @@ mod tests {
         assert_eq!(book.lock().unwrap().used_units("provider-a", "resource-01"), 8);
     }
 }
-}
