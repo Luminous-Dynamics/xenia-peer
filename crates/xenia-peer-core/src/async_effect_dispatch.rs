@@ -973,7 +973,9 @@ impl TransportDispatchGate {
             inner.phase = GatePhase::FailedClosed;
             return Err(DurableDispatchCancelError::Journal(error));
         }
-        inner.operations.remove(&permit.request.operation_id);
+        if let Some(record) = inner.operations.get_mut(&permit.request.operation_id) {
+            record.state = OperationState::RecoveredNotAttempted;
+        }
         inner.prepared_count = inner.prepared_count.saturating_sub(1);
         inner.cancelled_before_dispatch_total =
             inner.cancelled_before_dispatch_total.saturating_add(1);
@@ -1035,11 +1037,11 @@ impl TransportDispatchGate {
             // A binding rejection before Attempted cannot invoke an effect.
             // Release the consumed capability only when the exact writer is
             // healthy and the operation remains Admitted.
-            drop(permit);
             if journal.is_poisoned()
                 || journal
                     .release_unattempted_dispatch_capability(operation_id)
                     .is_err()
+                || self.return_prepared_permit_to_unattempted(permit).is_err()
             {
                 self.fail_closed();
             }
@@ -1056,11 +1058,11 @@ impl TransportDispatchGate {
             // cancel this Prepared permit; the caller may mint a fresh token.
             // If the writer is poisoned, the append/sync outcome is uncertain:
             // block this gate and require WAL reopen/recovery.
-            drop(permit);
             if journal.is_poisoned()
                 || journal
                     .release_unattempted_dispatch_capability(operation_id)
                     .is_err()
+                || self.return_prepared_permit_to_unattempted(permit).is_err()
             {
                 self.fail_closed();
             }
@@ -1099,6 +1101,34 @@ impl TransportDispatchGate {
         permit: DispatchPermit,
     ) -> Result<DispatchGuard, DispatchGateError> {
         self.begin_dispatch_inner(permit)
+    }
+
+    fn return_prepared_permit_to_unattempted(
+        &self,
+        mut permit: DispatchPermit,
+    ) -> Result<(), DispatchGateError> {
+        if permit.gate_id != self.gate_id || !Arc::ptr_eq(&permit.inner, &self.inner) {
+            return Err(DispatchGateError::ForeignPermit);
+        }
+        let mut inner = self.lock()?;
+        if inner.phase == GatePhase::FailedClosed {
+            return Err(DispatchGateError::GateFailedClosed);
+        }
+        let record = inner
+            .operations
+            .get_mut(&permit.request.operation_id)
+            .ok_or(DispatchGateError::OperationNotFound)?;
+        if record.request != permit.request || !matches!(record.state, OperationState::Prepared) {
+            return Err(DispatchGateError::OperationNotInFlight);
+        }
+        record.state = OperationState::RecoveredNotAttempted;
+        inner.prepared_count = inner.prepared_count.saturating_sub(1);
+        inner.cancelled_before_dispatch_total =
+            inner.cancelled_before_dispatch_total.saturating_add(1);
+        permit.consumed = true;
+        drop(inner);
+        drop(permit);
+        Ok(())
     }
 
     fn begin_dispatch_inner(
