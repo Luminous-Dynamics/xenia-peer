@@ -650,7 +650,7 @@
   "reference_model": {
     "status": "authored_not_compiled_or_executed",
     "source": "crates/xenia-workspace-model/tests/quality_evidence_contract.rs",
-    "test_count": 27,
+    "test_count": 29,
     "production_api_changes": false,
     "third_party_dependencies": false,
     "synthetic_seams": [
@@ -734,6 +734,8 @@
     "resolution/FPS/quality-condition binding",
     "provider/resource/client identity binding",
     "hard SLO breach precedence over unrelated missing metric",
-    "mismatched context cannot create false rejection"
+    "mismatched context cannot create false rejection",
+    "duplicate profile metric requirements fail closed",
+    "zero-sample profile requirements fail closed"
   ]
 }
