@@ -31,6 +31,7 @@ APP_CRATES = {
 }
 LIBRARY_CRATES = {
     "xenia-peer-core",
+    "xenia-workspace-model",
     "xenia-secure-file",
     "xenia-capture",
     "xenia-capture-scrcpy",
