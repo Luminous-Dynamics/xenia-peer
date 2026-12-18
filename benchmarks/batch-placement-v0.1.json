@@ -54,7 +54,8 @@
     "silently_partial_batch_successes": 0,
     "stale_or_future_observation_selections": 0,
     "missing_policy_or_observation_evidence_bindings": 0,
-    "search_limit_exceeded_but_result_returned": 0
+    "search_limit_exceeded_but_result_returned": 0,
+    "batch_preference_tie_break_violations": 0
   },
   "workloads": {
     "workspaces": [
@@ -319,6 +320,12 @@
       "class": "unassigned",
       "name": "no complete assignment exists despite each workspace having candidates",
       "expected": "all workspaces explicitly unassigned; no partial plan"
+    },
+    {
+      "id": "BPL-032",
+      "class": "soft-preference",
+      "name": "equal primary objective and resource count with different preferred-provider ranks",
+      "expected": "declared preference breaks the tie; hard feasibility and primary objective remain unchanged"
     }
   ],
   "comparators": [
@@ -348,7 +355,8 @@
       "bounded exact assignment correctness for encoded synthetic fixtures after tests run",
       "no aggregate CPU/memory/GPU oversubscription in tested fixtures",
       "deterministic output for permuted encoded inputs",
-      "cross-check against Cartesian-product oracle for tested small cases"
+      "cross-check against Cartesian-product oracle for tested small cases",
+      "soft preference tie-breaking when primary objective metrics are equal"
     ],
     "do_not_claim": [
       "global scheduling optimality above published bounds",
@@ -356,6 +364,39 @@
       "provider provisioning correctness",
       "production availability or fairness",
       "comparative performance superiority"
+    ]
+  },
+  "harness": {
+    "source": "crates/xenia-workspace-model/examples/batch_placement_bench.rs",
+    "command": "cargo run --release -p xenia-workspace-model --example batch_placement_bench -- --workspace-sizes 1,2,4,6 --resource-sizes 2,4,6,12 --iterations 5",
+    "status": "authored_not_executed",
+    "raw_output": "one CSV sample row per run",
+    "objectives": [
+      "latency_first",
+      "pack_first"
+    ],
+    "warmup_iterations": 1,
+    "measurement_boundary": "in-memory exact plan_batch() over prebuilt intent and observation vectors",
+    "reports": [
+      "elapsed_ns",
+      "search_nodes",
+      "assigned",
+      "active_resources",
+      "aggregate_latency_ms",
+      "outcome"
+    ],
+    "explicit_outcomes": [
+      "complete",
+      "unassigned",
+      "search_bound",
+      "planner_error"
+    ],
+    "excludes": [
+      "provider discovery",
+      "reservation persistence",
+      "VM lifecycle",
+      "network calls",
+      "workflow readiness"
     ]
   }
 }
