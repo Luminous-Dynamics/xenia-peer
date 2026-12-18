@@ -74,6 +74,20 @@ pub enum DurableOperationJournalError {
     DispatchCapabilityConsumed,
     /// A verified recovery projection has already been issued by this journal instance.
     RecoveryProjectionAlreadyIssued,
+    /// An anchored Attempted capability was already issued in this journal-open lifetime.
+    AttemptedCapabilityConsumed,
+    /// The trusted anchor points beyond the recovered journal head.
+    JournalBehindAnchor {
+        /// Sequence durably recorded by the external witness.
+        anchored_sequence: u64,
+        /// Highest locally recovered sequence.
+        recovered_sequence: u64,
+    },
+    /// The retained WAL prefix does not match the external checkpoint.
+    JournalAnchorPrefixMismatch {
+        /// Sequence where the anchored prefix differs.
+        sequence: u64,
+    },
     /// A previously durable WAL command disagreed with the in-memory state model.
     ReplayDivergence,
     /// A write/sync failed; the journal is poisoned and must be reopened.
@@ -111,6 +125,16 @@ impl fmt::Display for DurableOperationJournalError {
             }
             Self::RecoveryProjectionAlreadyIssued => {
                 write!(f, "verified WAL recovery projection was already issued")
+            }
+            Self::AttemptedCapabilityConsumed => {
+                write!(f, "anchored Attempted capability was already issued")
+            }
+            Self::JournalBehindAnchor { anchored_sequence, recovered_sequence } => write!(
+                f,
+                "operation WAL is behind anchor sequence {anchored_sequence} (recovered {recovered_sequence})"
+            ),
+            Self::JournalAnchorPrefixMismatch { sequence } => {
+                write!(f, "operation WAL does not match the trusted anchor at sequence {sequence}")
             }
             Self::ReplayDivergence => {
                 write!(
@@ -515,6 +539,9 @@ pub struct DurableOperationEvidenceJournal {
     last_operation_sequence: Option<u64>,
     journal_sequence: u64,
     last_record_hash: [u8; 32],
+    /// Bounded verified prefix heads, including sequence-zero genesis.
+    prefix_heads: Vec<DurableOperationJournalHead>,
+    consumed_attempted_capabilities: HashSet<OperationId>,
     last_event_tick: Option<u64>,
     poisoned: bool,
     #[cfg(test)]
@@ -590,6 +617,14 @@ impl DurableOperationEvidenceJournal {
             last_operation_sequence: None,
             journal_sequence: 0,
             last_record_hash: [0; 32],
+            prefix_heads: vec![DurableOperationJournalHead {
+                session_fingerprint,
+                clock_domain,
+                journal_sequence: 0,
+                wal_chain_digest: [0; 32],
+                last_operation_sequence: None,
+            }],
+            consumed_attempted_capabilities: HashSet::new(),
             last_event_tick: None,
             poisoned: false,
             #[cfg(test)]
@@ -1147,6 +1182,94 @@ impl DurableOperationEvidenceJournal {
         }
     }
 
+    fn record_head_candidate(&mut self) {
+        let head = self.head_candidate();
+        if let Some(last) = self.prefix_heads.last_mut()
+            && last.journal_sequence == head.journal_sequence
+        {
+            *last = head;
+        } else {
+            self.prefix_heads.push(head);
+        }
+    }
+
+    /// Verify that an external checkpoint is an exact prefix of this fully
+    /// replayed WAL. A later recovered head is acceptable only when it extends
+    /// the exact anchored hash/sequence/operation-sequence tuple.
+    pub fn verify_anchor_prefix(
+        &self,
+        anchor: &DurableOperationJournalHead,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if anchor.session_fingerprint != self.session_fingerprint {
+            return Err(DurableOperationJournalError::SessionFingerprintMismatch);
+        }
+        if anchor.clock_domain != self.clock_domain {
+            return Err(DurableOperationJournalError::ClockDomainMismatch);
+        }
+        if anchor.journal_sequence > self.journal_sequence {
+            return Err(DurableOperationJournalError::JournalBehindAnchor {
+                anchored_sequence: anchor.journal_sequence,
+                recovered_sequence: self.journal_sequence,
+            });
+        }
+        let index = usize::try_from(anchor.journal_sequence)
+            .map_err(|_| DurableOperationJournalError::JournalBehindAnchor {
+                anchored_sequence: anchor.journal_sequence,
+                recovered_sequence: self.journal_sequence,
+            })?;
+        let Some(prefix) = self.prefix_heads.get(index) else {
+            return Err(DurableOperationJournalError::JournalBehindAnchor {
+                anchored_sequence: anchor.journal_sequence,
+                recovered_sequence: self.journal_sequence,
+            });
+        };
+        if prefix.journal_sequence != anchor.journal_sequence
+            || prefix.wal_chain_digest != anchor.wal_chain_digest
+            || prefix.last_operation_sequence != anchor.last_operation_sequence
+        {
+            return Err(DurableOperationJournalError::JournalAnchorPrefixMismatch {
+                sequence: anchor.journal_sequence,
+            });
+        }
+        Ok(())
+    }
+
+    /// Reserve the one-shot A3 anchored-Attempted capability for an operation.
+    /// It is process-local and intentionally lost on reopen; an interrupted
+    /// Attempted operation is recovered as UNKNOWN, never reissued.
+    pub(crate) fn reserve_anchored_attempt_capability(
+        &mut self,
+        operation_id: OperationId,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        let snapshot = self.ledger.snapshot(operation_id)?;
+        if snapshot.state != OperationState::Attempted {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        if !self
+            .consumed_attempted_capabilities
+            .insert(operation_id)
+        {
+            return Err(DurableOperationJournalError::AttemptedCapabilityConsumed);
+        }
+        Ok(())
+    }
+
+    /// Whether an A3 Attempted capability was already consumed in this
+    /// journal-open lifetime.
+    pub(crate) fn anchored_attempt_capability_reserved(
+        &self,
+        operation_id: OperationId,
+    ) -> bool {
+        self.consumed_attempted_capabilities.contains(&operation_id)
+    }
+
+    /// Opaque process-local ID of this open writer instance.
+    pub(crate) fn journal_instance_id(&self) -> [u8; 16] {
+        self.journal_instance_id
+    }
+
     /// Inject a WAL append/sync failure after the given number of successful
     /// append commands. Test-only nemesis hook; never compiled in production.
     #[cfg(test)]
@@ -1342,6 +1465,7 @@ impl DurableOperationEvidenceJournal {
         self.journal_sequence = next_sequence;
         self.last_record_hash = record_hash;
         self.last_event_tick = Some(at_ticks);
+        self.record_head_candidate();
         Ok(())
     }
 
@@ -1411,6 +1535,7 @@ impl DurableOperationEvidenceJournal {
             self.verify_record(&record)?;
             self.replay_command(record.body.command)?;
             self.last_record_hash = record.record_hash;
+            self.record_head_candidate();
             valid_bytes = valid_bytes.saturating_add(4 + record_len as u64);
         }
 
