@@ -543,7 +543,7 @@ mod tests {
                 &stale_candidate,
                 &journal,
                 &policy,
-                120
+                2_000
             ),
             Err(OperationWalAnchorError::HeadCommitmentMismatch)
         ));
