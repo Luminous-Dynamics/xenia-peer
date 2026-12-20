@@ -140,15 +140,33 @@ pub enum OperationJournalWitnessStoreError {
     /// Witness storage is internally unavailable or poisoned.
     #[error("operation-WAL witness storage is poisoned")]
     Poisoned,
+    /// The database state does not match the independently retained monotonic
+    /// generation/fingerprint. This includes restoration of an older snapshot.
+    #[error("operation-WAL witness storage rollback detected")]
+    RollbackDetected,
 }
 
 /// Production storage contract for one independent witness.
 ///
 /// Implementations MUST authenticate callers and perform a durable atomic
 /// compare-and-swap over both generation and predecessor fingerprint. A
-/// successful result must survive process and machine restart. Suitable
-/// implementations include a separately administered service or an HSM-backed
-/// monotonic store. A file colocated with the WAL is not independent.
+/// successful result must survive process and machine restart.
+///
+/// **Durability is not rollback resistance.** The implementation MUST retain
+/// an anti-rollback high-water mark outside the restorable database snapshot
+/// (for example, an HSM/TPM monotonic counter, a separately administered
+/// append-only service, or a remote quorum). On every load and compare-and-swap,
+/// it MUST verify that the database generation and checkpoint fingerprint
+/// exactly match that protected floor. If a snapshot restore, backup replay, or
+/// storage failover presents an older or conflicting state, it MUST return
+/// RollbackDetected and MUST NOT issue a new witness signature. Advancing the
+/// database and protected floor must be one recoverable protocol: ambiguous
+/// advancement fails closed and is resolved by reading the protected floor,
+/// never by resetting it to the database snapshot.
+///
+/// Suitable implementations include a separately administered service backed
+/// by such a protected monotonic store. A file colocated with the WAL, a
+/// database snapshot alone, or a process-local mutex is not independent.
 pub trait OperationJournalWitnessStateStore: Send + Sync {
     /// Load this witness's current retained state for one session.
     fn load(
