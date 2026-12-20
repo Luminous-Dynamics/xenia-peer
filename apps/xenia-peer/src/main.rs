@@ -3284,6 +3284,16 @@ fn ensure_retirement_candidates_are_unprotected(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Reqwest is built with rustls-no-provider so it shares Iroh's Ring
+    // provider instead of enabling a second AWS-LC provider implicitly.
+    // Install it before any HTTP client or QUIC transport is constructed.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        return Err("failed to install the process-wide Rustls Ring provider".into());
+    }
+
     let args = Args::parse();
     // Held for main()'s whole lifetime -- dropping it early would stop the
     // non-blocking file writer from flushing. `_` alone would drop it
