@@ -264,7 +264,11 @@ impl<S: OperationJournalWitnessStateStore> StatefulOperationJournalWitness<S> {
                     &candidate,
                     &self.trusted_host_public_key,
                 )?;
-                if candidate.journal_sequence <= previous.checkpoint.journal_sequence {
+                if candidate.journal_sequence < previous.checkpoint.journal_sequence
+                    || (candidate.journal_sequence == previous.checkpoint.journal_sequence
+                        && candidate.timestamp_unix_secs
+                            <= previous.checkpoint.timestamp_unix_secs)
+                {
                     return Err(StatefulOperationWitnessError::NonIncreasingCheckpoint);
                 }
                 if timestamp_unix_secs < previous.receipt.timestamp_unix_secs {
