@@ -154,11 +154,11 @@ pub struct VerifiedJournalAnchor {
 impl VerifiedJournalAnchor {
     /// Check whether this token authorizes exactly the supplied recovered WAL head.
     pub(crate) fn matches_head(&self, head: DurableOperationJournalHead) -> bool {
-        self.session_fingerprint == head.session_fingerprint
-            && self.clock_domain == head.clock_domain
-            && self.journal_sequence == head.journal_sequence
-            && self.wal_chain_digest == head.wal_chain_digest
-            && self.last_operation_sequence == head.last_operation_sequence
+        self.session_fingerprint == head.session_fingerprint()
+            && self.clock_domain == head.clock_domain()
+            && self.journal_sequence == head.journal_sequence()
+            && self.wal_chain_digest == head.wal_chain_digest()
+            && self.last_operation_sequence == head.last_operation_sequence()
     }
 }
 
@@ -230,11 +230,11 @@ pub fn sign_journal_anchor(
     let statement = JournalAnchorStatement {
         schema_version: JOURNAL_ANCHOR_SCHEMA_VERSION,
         journal_id,
-        session_fingerprint: head.session_fingerprint,
-        clock_domain: head.clock_domain,
-        journal_sequence: head.journal_sequence,
-        wal_chain_digest: head.wal_chain_digest,
-        last_operation_sequence: head.last_operation_sequence,
+        session_fingerprint: head.session_fingerprint(),
+        clock_domain: head.clock_domain(),
+        journal_sequence: head.journal_sequence(),
+        wal_chain_digest: head.wal_chain_digest(),
+        last_operation_sequence: head.last_operation_sequence(),
         previous_checkpoint_digest,
         signer_key_id: anchor_signer_key_id(&verifying_key),
     };
@@ -257,14 +257,14 @@ pub fn verify_startup_anchor(
     let checkpoint = store.load(journal_id).map_err(JournalAnchorError::Store)?;
     let signer_key_id = anchor_signer_key_id(verifying_key);
     let Some(checkpoint) = checkpoint else {
-        if head.journal_sequence == 0
-            && head.wal_chain_digest == [0; 32]
-            && head.last_operation_sequence.is_none()
+        if head.journal_sequence() == 0
+            && head.wal_chain_digest() == [0; 32]
+            && head.last_operation_sequence().is_none()
         {
             return Ok(VerifiedJournalAnchor {
                 journal_id,
-                session_fingerprint: head.session_fingerprint,
-                clock_domain: head.clock_domain,
+                session_fingerprint: head.session_fingerprint(),
+                clock_domain: head.clock_domain(),
                 journal_sequence: 0,
                 wal_chain_digest: [0; 32],
                 last_operation_sequence: None,
@@ -280,37 +280,37 @@ pub fn verify_startup_anchor(
     if statement.journal_id != journal_id {
         return Err(JournalAnchorError::JournalIdentityMismatch);
     }
-    if statement.session_fingerprint != head.session_fingerprint {
+    if statement.session_fingerprint != head.session_fingerprint() {
         return Err(JournalAnchorError::SessionIdentityMismatch);
     }
-    if statement.clock_domain != head.clock_domain {
+    if statement.clock_domain != head.clock_domain() {
         return Err(JournalAnchorError::ClockDomainMismatch);
     }
-    if head.journal_sequence < statement.journal_sequence {
+    if head.journal_sequence() < statement.journal_sequence {
         return Err(JournalAnchorError::RollbackDetected {
             anchored_sequence: statement.journal_sequence,
-            observed_sequence: head.journal_sequence,
+            observed_sequence: head.journal_sequence(),
         });
     }
-    if head.journal_sequence > statement.journal_sequence {
+    if head.journal_sequence() > statement.journal_sequence {
         return Err(JournalAnchorError::UnanchoredTail {
             anchored_sequence: statement.journal_sequence,
-            observed_sequence: head.journal_sequence,
+            observed_sequence: head.journal_sequence(),
         });
     }
-    if head.wal_chain_digest != statement.wal_chain_digest {
+    if head.wal_chain_digest() != statement.wal_chain_digest {
         return Err(JournalAnchorError::ForkOrTamperDetected);
     }
-    if head.last_operation_sequence != statement.last_operation_sequence {
+    if head.last_operation_sequence() != statement.last_operation_sequence {
         return Err(JournalAnchorError::OperationSequenceMismatch);
     }
     Ok(VerifiedJournalAnchor {
         journal_id,
-        session_fingerprint: head.session_fingerprint,
-        clock_domain: head.clock_domain,
-        journal_sequence: head.journal_sequence,
-        wal_chain_digest: head.wal_chain_digest,
-        last_operation_sequence: head.last_operation_sequence,
+        session_fingerprint: head.session_fingerprint(),
+        clock_domain: head.clock_domain(),
+        journal_sequence: head.journal_sequence(),
+        wal_chain_digest: head.wal_chain_digest(),
+        last_operation_sequence: head.last_operation_sequence(),
         previous_checkpoint_digest: Some(checkpoint.checkpoint_digest()),
         signer_key_id,
     })
@@ -327,19 +327,31 @@ pub fn advance_verified_anchor(
     next_head: DurableOperationJournalHead,
     signing_key: &SigningKey,
 ) -> Result<(SignedJournalAnchor, VerifiedJournalAnchor), JournalAnchorError> {
-    if next_head.session_fingerprint != verified.session_fingerprint {
+    if next_head.session_fingerprint() != verified.session_fingerprint {
         return Err(JournalAnchorError::SessionIdentityMismatch);
     }
-    if next_head.clock_domain != verified.clock_domain {
+    if next_head.clock_domain() != verified.clock_domain {
         return Err(JournalAnchorError::ClockDomainMismatch);
     }
     if anchor_signer_key_id(&signing_key.verifying_key()) != verified.signer_key_id {
         return Err(JournalAnchorError::SignerKeyMismatch);
     }
-    if next_head.journal_sequence <= verified.journal_sequence {
+    if next_head.journal_sequence() < verified.journal_sequence {
         return Err(JournalAnchorError::NonMonotonicJournalSequence);
     }
-    match (verified.last_operation_sequence, next_head.last_operation_sequence) {
+    if next_head.journal_sequence() == verified.journal_sequence {
+        let is_genesis = verified.previous_checkpoint_digest.is_none()
+            && verified.journal_sequence == 0
+            && verified.wal_chain_digest == [0; 32]
+            && verified.last_operation_sequence.is_none()
+            && next_head.journal_sequence() == 0
+            && next_head.wal_chain_digest() == [0; 32]
+            && next_head.last_operation_sequence().is_none();
+        if !is_genesis {
+            return Err(JournalAnchorError::NonMonotonicJournalSequence);
+        }
+    }
+    match (verified.last_operation_sequence, next_head.last_operation_sequence()) {
         (Some(previous), Some(next)) if next < previous => {
             return Err(JournalAnchorError::OperationSequenceRegression);
         }
@@ -363,11 +375,11 @@ pub fn advance_verified_anchor(
         .map_err(JournalAnchorError::Store)?;
     let next_verified = VerifiedJournalAnchor {
         journal_id: verified.journal_id,
-        session_fingerprint: next_head.session_fingerprint,
-        clock_domain: next_head.clock_domain,
-        journal_sequence: next_head.journal_sequence,
-        wal_chain_digest: next_head.wal_chain_digest,
-        last_operation_sequence: next_head.last_operation_sequence,
+        session_fingerprint: next_head.session_fingerprint(),
+        clock_domain: next_head.clock_domain(),
+        journal_sequence: next_head.journal_sequence(),
+        wal_chain_digest: next_head.wal_chain_digest(),
+        last_operation_sequence: next_head.last_operation_sequence(),
         previous_checkpoint_digest: Some(checkpoint.checkpoint_digest()),
         signer_key_id: verified.signer_key_id,
     };
@@ -452,13 +464,13 @@ mod tests {
         digest: u8,
         operation_sequence: Option<u64>,
     ) -> DurableOperationJournalHead {
-        DurableOperationJournalHead {
-            session_fingerprint: [1; 32],
-            clock_domain: 9,
-            journal_sequence: sequence,
-            wal_chain_digest: [digest; 32],
-            last_operation_sequence: operation_sequence,
-        }
+        DurableOperationJournalHead::for_test(
+            [1; 32],
+            9,
+            sequence,
+            [digest; 32],
+            operation_sequence,
+        )
     }
 
     #[test]
