@@ -775,27 +775,11 @@ mod tests {
             .map(|seed| SigningKey::from_bytes(&[seed; 32]))
             .collect::<Vec<_>>();
         let previous = genesis(&host);
-        let mut receipts = Vec::new();
+        let (candidate, proof) = successor(&host, &previous, [51; 32], 110);
+        let mut next_receipts = Vec::new();
         for key in &witness_keys {
             let store = MemoryWitnessStore::default();
             let witness = witness(store, &host, key);
-            witness
-                .commit_checkpoint(previous.clone(), None)
-                .unwrap_or_else(|error| panic!("genesis witness failed: {error:?}"));
-            receipts.push(
-                witness
-                    .retained_state([7; 32])
-                    .unwrap_or_else(|error| panic!("state load failed: {error:?}"))
-                    .unwrap_or_else(|| panic!("missing state"))
-                    .receipt,
-            );
-        }
-        let (candidate, proof) = successor(&host, &previous, [51; 32], 110);
-        let mut next_receipts = Vec::new();
-        for (key, genesis_receipt) in witness_keys.iter().zip(receipts.iter()) {
-            let store = MemoryWitnessStore::default();
-            let witness = witness(store, &host, key);
-            let _ = genesis_receipt;
             witness
                 .commit_checkpoint(previous.clone(), None)
                 .unwrap_or_else(|error| panic!("genesis witness failed: {error:?}"));
