@@ -1203,6 +1203,35 @@ impl ModelCapabilityJournal {
         Ok(())
     }
 
+    fn mark_unknown(&mut self, operation_id: OperationId) -> Result<(), ModelCapabilityError> {
+        let operation = self
+            .operations
+            .get_mut(&operation_id)
+            .ok_or(ModelCapabilityError::UnknownOperation)?;
+        if operation.state != ModelCapabilityState::Attempted {
+            return Err(ModelCapabilityError::StaleAdmission);
+        }
+        operation.state = ModelCapabilityState::Unknown;
+        self.append_event();
+        Ok(())
+    }
+
+    fn mark_terminal(&mut self, operation_id: OperationId) -> Result<(), ModelCapabilityError> {
+        let operation = self
+            .operations
+            .get_mut(&operation_id)
+            .ok_or(ModelCapabilityError::UnknownOperation)?;
+        if !matches!(
+            operation.state,
+            ModelCapabilityState::Admitted | ModelCapabilityState::Attempted | ModelCapabilityState::Unknown
+        ) {
+            return Err(ModelCapabilityError::StaleAdmission);
+        }
+        operation.state = ModelCapabilityState::Terminal;
+        self.append_event();
+        Ok(())
+    }
+
     fn append_unrelated_operation(
         &mut self,
         operation_id: OperationId,
@@ -1290,6 +1319,38 @@ impl ModelCapabilityJournal {
         self.append_event();
         Ok(())
     }
+}
+
+#[test]
+fn unknown_and_terminal_operations_cannot_mint_or_reuse_admission_capabilities() {
+    let unknown_id = operation_id(0xC00A);
+    let terminal_id = operation_id(0xC00B);
+    let mut journal = ModelCapabilityJournal::new(7);
+
+    journal.admit(unknown_id, 7, [0xAA; 32]).unwrap();
+    let unknown_capability = journal.verified_admission(unknown_id).unwrap();
+    journal.mark_attempted(unknown_id).unwrap();
+    journal.mark_unknown(unknown_id).unwrap();
+    assert_eq!(
+        journal.prepare(unknown_capability),
+        Err(ModelCapabilityError::StaleAdmission)
+    );
+    assert_eq!(
+        journal.verified_admission(unknown_id),
+        Err(ModelCapabilityError::StaleAdmission)
+    );
+
+    journal.admit(terminal_id, 7, [0xAB; 32]).unwrap();
+    let terminal_capability = journal.verified_admission(terminal_id).unwrap();
+    journal.mark_terminal(terminal_id).unwrap();
+    assert_eq!(
+        journal.prepare(terminal_capability),
+        Err(ModelCapabilityError::StaleAdmission)
+    );
+    assert_eq!(
+        journal.verified_admission(terminal_id),
+        Err(ModelCapabilityError::StaleAdmission)
+    );
 }
 
 #[test]
@@ -1611,6 +1672,9 @@ fn a3_owner_revalidates_live_witness_and_invokes_once() {
     let mut model = A3EffectModel::new(operation_id(0xA303), [0xA5; 32]);
     model.mark_attempted().unwrap();
     let capability = model.anchor_attempted(1).unwrap();
+    // A sibling append advances the journal head but cannot invalidate this
+    // exact operation's still-anchored Attempted record.
+    model.append_unrelated_record();
     model
         .invoke_owner(capability, A3ModelOutcome::Committed)
         .unwrap();
@@ -1634,6 +1698,21 @@ fn a3_owner_fails_closed_if_witness_disappears_after_capability_mint() {
         Err(A3ModelError::WitnessUnavailable)
     );
     assert_eq!(model.owner_invocations, 0);
+}
+
+#[test]
+fn a3_owner_not_committed_receipt_is_terminal_and_not_retried() {
+    let mut model = A3EffectModel::new(operation_id(0xA307), [0xA9; 32]);
+    model.mark_attempted().unwrap();
+    let capability = model.anchor_attempted(1).unwrap();
+    model
+        .append_unrelated_record();
+    model
+        .invoke_owner(capability, A3ModelOutcome::NotCommitted)
+        .unwrap();
+    assert_eq!(model.stage, A3ModelStage::NotCommitted);
+    assert_eq!(model.owner_invocations, 1);
+    assert_eq!(model.retry_unknown(), Ok(()));
 }
 
 #[test]
