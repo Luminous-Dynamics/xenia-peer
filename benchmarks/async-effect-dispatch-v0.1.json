@@ -37,7 +37,10 @@
     "sequence_high_water_restored_before_resume": true,
     "recovered_unattempted_operations_resume_only_with_same_identity": true,
     "stale_authority_unattempted_operations_never_resume": true,
-    "recovered_unattempted_and_unknown_are_distinct": true
+    "recovered_unattempted_and_unknown_are_distinct": true,
+    "begin_dispatch_rechecks_unknown_barrier": true,
+    "recovery_rejects_duplicate_operation_sequences": true,
+    "operation_sequence_zero_reserved": true
   },
   "scenarios": [
     {
@@ -284,6 +287,34 @@
       "assert": [
         "cross_projection_duplicate_rejected",
         "gate_does_not_start"
+      ]
+    },
+    {
+      "id": "AED-022",
+      "name": "prepared-permit-begins-after-another-send-becomes-unknown",
+      "expected": "UnknownOutcomeOutstanding",
+      "assert": [
+        "no-second-transport-invocation",
+        "prepared-permit-retired",
+        "unknown_barrier_preserved"
+      ]
+    },
+    {
+      "id": "AED-023",
+      "name": "recovery-projection-repeats-sequence-with-different-context",
+      "expected": "InvalidRecoveryState",
+      "assert": [
+        "projection_rejected",
+        "no_gate_created"
+      ]
+    },
+    {
+      "id": "AED-024",
+      "name": "operation-sequence-zero",
+      "expected": "ZeroOperationSequence",
+      "assert": [
+        "no_permit",
+        "sequence_floor_unchanged"
       ]
     }
   ],
