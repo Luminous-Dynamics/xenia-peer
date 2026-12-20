@@ -4,7 +4,7 @@
   "scope": {
     "implementation": "crates/xenia-peer-core/src/operation_evidence_witness_store.rs",
     "production_storage_backend": false,
-    "test_storage_backend": "in-memory CAS only",
+    "test_storage_backend": "in-memory CAS model plus separate simulated anti-rollback floor; production storage remains unimplemented",
     "measured_results": false,
     "security_boundary": "durable authenticated store in a separate witness failure domain"
   },
@@ -22,7 +22,8 @@
     "quorum_requires_honest_intersection": true,
     "checkpoint_and_receipt_freshness_are_explicit": true,
     "same_head_renewal_requires_identical_wal_head_and_later_timestamp": true,
-    "same_head_renewal_does_not_invent_wal_event": true
+    "same_head_renewal_does_not_invent_wal_event": true,
+    "database_snapshot_rollback_detected_against_independent_generation_floor": true
   },
   "fault_scenarios": [
     {
@@ -158,7 +159,9 @@
     {
       "id": "STW-027",
       "name": "witness-store-snapshot-rollback",
-      "expected": "OutOfScopeUnlessStoreProvidesAntiRollback"
+      "expected": "RollbackDetectedIfProtectedFloorPersists",
+      "implemented_in_test_model": true,
+      "note": "The test fixture restores only the database snapshot while preserving an independent monotonic generation/fingerprint floor."
     },
     {
       "id": "STW-028",
@@ -204,6 +207,18 @@
       "id": "STW-036",
       "name": "A3-owner-revocation-wins-after-quorum-anchor",
       "expected": "OwnerRejectsAtActualCommitLinearizationPoint"
+    },
+    {
+      "id": "STW-037",
+      "name": "database-restore-behind-protected-floor",
+      "expected": "RollbackDetectedNoNewWitnessSignature",
+      "status": "implemented_in_test_model"
+    },
+    {
+      "id": "STW-038",
+      "name": "protected-floor-restore-or-loss",
+      "expected": "UnavailableFailClosedNoSigning",
+      "status": "contract_requirement_not_production_implemented"
     }
   ],
   "committee_matrix": [
