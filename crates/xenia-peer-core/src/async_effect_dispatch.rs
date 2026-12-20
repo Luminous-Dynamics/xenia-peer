@@ -29,7 +29,7 @@
 //! acknowledgement. This is a local ordering primitive, not an authorization
 //! engine or a durable journal.
 
-use std::collections::{HashMap, VecDeque, hash_map::Entry};
+use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -396,6 +396,8 @@ pub enum DispatchGateError {
     ReconciliationConflict,
     /// Reactivation was attempted on an active gate.
     NotRevoked,
+    /// Operation sequence zero is reserved and cannot identify a dispatch.
+    ZeroOperationSequence,
     /// The caller supplied an operation sequence which is not strictly increasing.
     NonMonotonicOperationSequence {
         /// Last admitted operation sequence.
@@ -495,6 +497,7 @@ impl TransportDispatchGate {
     ) -> Result<Self, DispatchGateError> {
         let last_admitted_sequence = recovery.last_admitted_sequence;
         let mut operations = HashMap::new();
+        let mut recovered_sequences = HashSet::new();
         for unknown in recovery.unresolved_unknowns {
             let request = unknown.request;
             let Some(high_water) = last_admitted_sequence else {
@@ -504,6 +507,7 @@ impl TransportDispatchGate {
                 || request.authority_epoch > authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
+                || !recovered_sequences.insert(request.operation_sequence)
                 || request.operation_id
                     != derive_dispatch_operation_id(
                         request.session_fingerprint,
@@ -539,6 +543,7 @@ impl TransportDispatchGate {
                 || request.authority_epoch != authority_epoch
                 || request.operation_sequence == 0
                 || request.operation_sequence > high_water
+                || !recovered_sequences.insert(request.operation_sequence)
                 || request.operation_id
                     != derive_dispatch_operation_id(
                         request.session_fingerprint,
@@ -613,6 +618,9 @@ impl TransportDispatchGate {
         }
         if inner.unknown_count > 0 {
             return Err(DispatchGateError::UnknownOutcomeOutstanding);
+        }
+        if request.operation_sequence == 0 {
+            return Err(DispatchGateError::ZeroOperationSequence);
         }
         let expected_operation_id = derive_dispatch_operation_id(
             request.session_fingerprint,
@@ -698,6 +706,9 @@ impl TransportDispatchGate {
                 current: inner.authority_epoch,
                 requested: permit.request.authority_epoch,
             });
+        }
+        if inner.unknown_count > 0 {
+            return Err(DispatchGateError::UnknownOutcomeOutstanding);
         }
         let record = inner
             .operations
@@ -846,11 +857,7 @@ impl TransportDispatchGate {
                 requested: active_epoch,
             });
         }
-        if inner
-            .operations
-            .values()
-            .any(|record| matches!(record.state, OperationState::InFlight))
-        {
+        if inner.in_flight_count > 0 {
             return Err(DispatchGateError::InFlightOutstanding);
         }
         if inner.unknown_count > 0 {
