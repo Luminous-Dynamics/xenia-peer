@@ -545,7 +545,7 @@ impl DurableOperationEvidenceJournal {
             poisoned: false,
             anchor_enforcement,
             anchor_pending: anchor_enforcement,
-            recovery_complete: !anchor_enforcement,
+            recovery_complete: false,
             recovery_in_progress: false,
         };
         if !path_existed {
@@ -988,10 +988,15 @@ impl DurableOperationEvidenceJournal {
 
     fn ensure_healthy(&self) -> Result<(), DurableOperationJournalError> {
         if self.poisoned {
-            Err(DurableOperationJournalError::Poisoned)
-        } else {
-            Ok(())
+            return Err(DurableOperationJournalError::Poisoned);
         }
+        if self.anchor_enforcement && !self.recovery_complete && !self.recovery_in_progress {
+            return Err(DurableOperationJournalError::RecoveryNotCompleted);
+        }
+        if self.anchor_enforcement && self.anchor_pending && !self.recovery_in_progress {
+            return Err(DurableOperationJournalError::AnchorCheckpointRequired);
+        }
+        Ok(())
     }
 
     fn append_command(&mut self, command: WalCommand) -> Result<(), DurableOperationJournalError> {
@@ -1051,6 +1056,9 @@ impl DurableOperationEvidenceJournal {
         self.journal_sequence = next_sequence;
         self.last_record_hash = record_hash;
         self.last_event_tick = Some(at_ticks);
+        if self.anchor_enforcement {
+            self.anchor_pending = true;
+        }
         Ok(())
     }
 
@@ -1279,26 +1287,71 @@ impl DurableOperationEvidenceJournal {
         Ok(())
     }
 
-    fn recover_interrupted_attempts(&mut self) -> Result<(), DurableOperationJournalError> {
-        let mut interrupted = Vec::new();
-        for operation_id in &self.operation_ids {
-            let snapshot = self.ledger.snapshot(*operation_id)?;
-            if snapshot.state == OperationState::Attempted {
-                interrupted.push((*operation_id, snapshot.operation_sequence));
-            }
+    /// Acknowledge that an independent monotonic witness has committed the
+    /// exact current WAL head. Every successful append invalidates the token.
+    pub fn acknowledge_anchor_checkpoint(
+        &mut self,
+        verified: &VerifiedJournalAnchor,
+    ) -> Result<(), DurableOperationJournalError> {
+        if !self.anchor_enforcement {
+            return Err(DurableOperationJournalError::AnchorEnforcementDisabled);
         }
-        interrupted.sort_by_key(|(operation_id, _)| operation_id.0);
-        for (operation_id, operation_sequence) in interrupted {
-            let at_ticks = self
-                .last_event_tick
-                .unwrap_or(0)
-                .checked_add(1)
-                .ok_or(DurableOperationJournalError::SequenceExhausted)?;
-            let evidence_digest =
-                recovery_unknown_digest(operation_id, operation_sequence, self.last_record_hash);
-            self.mark_unknown(operation_id, at_ticks, evidence_digest)?;
+        if self.poisoned {
+            return Err(DurableOperationJournalError::Poisoned);
         }
+        if !verified.matches_head(self.head_candidate()) {
+            return Err(DurableOperationJournalError::AnchorHeadMismatch);
+        }
+        self.anchor_pending = false;
         Ok(())
+    }
+
+    /// Recover interrupted Attempted operations after the current WAL head has
+    /// been acknowledged by the independent witness. Every generated UNKNOWN
+    /// record invalidates that checkpoint and requires a new acknowledgement.
+    pub fn recover_interrupted_attempts(
+        &mut self,
+    ) -> Result<(), DurableOperationJournalError> {
+        if !self.anchor_enforcement {
+            return Err(DurableOperationJournalError::AnchorEnforcementDisabled);
+        }
+        self.ensure_healthy()?;
+        self.recover_interrupted_attempts_inner()
+    }
+
+    fn recover_interrupted_attempts_inner(
+        &mut self,
+    ) -> Result<(), DurableOperationJournalError> {
+        if self.recovery_complete {
+            return Ok(());
+        }
+        self.recovery_in_progress = true;
+        let result = (|| {
+            let mut interrupted = Vec::new();
+            for operation_id in &self.operation_ids {
+                let snapshot = self.ledger.snapshot(*operation_id)?;
+                if snapshot.state == OperationState::Attempted {
+                    interrupted.push((*operation_id, snapshot.operation_sequence));
+                }
+            }
+            interrupted.sort_by_key(|(operation_id, _)| operation_id.0);
+            for (operation_id, operation_sequence) in interrupted {
+                let at_ticks = self
+                    .last_event_tick
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or(DurableOperationJournalError::SequenceExhausted)?;
+                let evidence_digest =
+                    recovery_unknown_digest(operation_id, operation_sequence, self.last_record_hash);
+                self.mark_unknown(operation_id, at_ticks, evidence_digest)?;
+            }
+            Ok(())
+        })();
+        self.recovery_in_progress = false;
+        if result.is_ok() {
+            self.recovery_complete = true;
+        }
+        result
     }
 }
 
