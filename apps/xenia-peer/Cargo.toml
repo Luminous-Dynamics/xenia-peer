@@ -47,7 +47,8 @@ serde = { version = "1", features = ["derive"] }
 serde-big-array = "0.5"
 chrono.workspace = true
 blake3 = "1.5"
-reqwest = { version = "0.13", features = ["json"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "charset", "http2", "system-proxy", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 xenia-handshake = { path = "../../crates/xenia-handshake" }
 # Only used to embed the operator console (`embedded-console` feature); the
 # embed requires apps/sovereign-admin/dist/ to be trunk-built at compile time,
