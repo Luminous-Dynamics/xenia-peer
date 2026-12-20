@@ -23,7 +23,8 @@ use thiserror::Error;
 
 use crate::operation_evidence_checkpoint::{
     OperationJournalCheckpoint, OperationJournalCheckpointError,
-    OperationJournalConsistencyProof, operation_wal_empty_merkle_root,
+    OperationJournalCheckpointFreshnessPolicy, OperationJournalConsistencyProof,
+    operation_wal_empty_merkle_root,
 };
 
 /// Domain/schema label for stateful witness receipts.
@@ -496,6 +497,52 @@ pub fn verify_operation_journal_witness_quorum(
     })
 }
 
+
+/// Verify a quorum while enforcing checkpoint and witness-receipt freshness.
+/// Signature validity alone does not prevent replay of a stale view.
+pub fn verify_operation_journal_witness_quorum_with_freshness(
+    previous: Option<&OperationJournalCheckpoint>,
+    candidate: &OperationJournalCheckpoint,
+    consistency_proof: Option<&OperationJournalConsistencyProof>,
+    trusted_host_public_key: &[u8; 32],
+    trusted_witness_public_keys: &[[u8; 32]],
+    policy: OperationJournalWitnessQuorumPolicy,
+    receipts: &[StatefulOperationWitnessReceipt],
+    now_unix_secs: u64,
+    freshness: OperationJournalCheckpointFreshnessPolicy,
+) -> Result<VerifiedOperationJournalWitnessQuorum, StatefulOperationWitnessError> {
+    let verified = verify_operation_journal_witness_quorum(
+        previous,
+        candidate,
+        consistency_proof,
+        trusted_host_public_key,
+        trusted_witness_public_keys,
+        policy,
+        receipts,
+    )?;
+    candidate.verify_freshness(
+        trusted_host_public_key,
+        now_unix_secs,
+        freshness,
+    )?;
+    let maximum_timestamp = now_unix_secs.saturating_add(freshness.max_future_skew_secs);
+    for receipt in receipts {
+        if receipt.timestamp_unix_secs > maximum_timestamp {
+            return Err(StatefulOperationWitnessError::WitnessTimestampFromFuture);
+        }
+        if let Some(maximum_age) = freshness.max_age_secs {
+            let age = now_unix_secs.saturating_sub(receipt.timestamp_unix_secs);
+            if age > maximum_age {
+                return Err(StatefulOperationWitnessError::WitnessTimestampTooOld {
+                    age,
+                    maximum_age,
+                });
+            }
+        }
+    }
+    Ok(verified)
+}
+
 /// Errors from stateful witness advancement and quorum verification.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum StatefulOperationWitnessError {
@@ -520,6 +567,17 @@ pub enum StatefulOperationWitnessError {
     /// The witness process could not obtain a trusted local wall-clock time.
     #[error("witness clock is unavailable")]
     ClockUnavailable,
+    /// A witness receipt is too far in the future.
+    #[error("witness receipt timestamp exceeds the permitted future skew")]
+    WitnessTimestampFromFuture,
+    /// A witness receipt exceeded the configured maximum age.
+    #[error("witness receipt age {age} seconds exceeds maximum {maximum_age}")]
+    WitnessTimestampTooOld {
+        /// Observed age in seconds.
+        age: u64,
+        /// Configured maximum age in seconds.
+        maximum_age: u64,
+    },
     /// Witness signing time regressed relative to its prior receipt.
     #[error("witness timestamp regressed")]
     WitnessTimestampRegressed,
