@@ -949,9 +949,7 @@ impl TransportDispatchGate {
                 DispatchGateError::JournalInstanceMismatch,
             ));
         }
-        let mut inner = self
-            .lock()
-            .map_err(DurableDispatchCancelError::Gate)?;
+        let mut inner = self.lock().map_err(DurableDispatchCancelError::Gate)?;
         if inner.phase == GatePhase::FailedClosed {
             return Err(DurableDispatchCancelError::Gate(
                 DispatchGateError::GateFailedClosed,
@@ -1057,11 +1055,9 @@ impl TransportDispatchGate {
             }
             return Err(DurableDispatchStartError::Journal(journal_error));
         }
-        if let Err(journal_error) = journal.mark_attempted(
-            operation_id,
-            attempted_at_ticks,
-            attempted_evidence_digest,
-        ) {
+        if let Err(journal_error) =
+            journal.mark_attempted(operation_id, attempted_at_ticks, attempted_evidence_digest)
+        {
             // If the writer is still healthy, append_command rejected before
             // touching the file (e.g. clock regression/capacity). The effect
             // was not invoked, so release the token reservation and let Drop
@@ -1919,7 +1915,10 @@ mod tests {
             guard.mark_unknown_with_wal(&mut journal, 1, [0xE4; 32]),
             Err(DurableDispatchOutcomeError::Journal(_))
         ));
-        assert_eq!(journal.snapshot(operation_id).unwrap().state, OperationState::Attempted);
+        assert_eq!(
+            journal.snapshot(operation_id).unwrap().state,
+            OperationState::Attempted
+        );
         assert_eq!(gate.snapshot().unwrap().unknown_operations, 1);
         assert!(
             !journal.is_poisoned(),
@@ -1940,11 +1939,9 @@ mod tests {
         let session_fingerprint = [0x4D; 32];
         let operation_id = OperationId([0xE7; 16]);
         let mut permit_journal =
-            DurableOperationEvidenceJournal::open(&permit_path, session_fingerprint, 512)
-                .unwrap();
+            DurableOperationEvidenceJournal::open(&permit_path, session_fingerprint, 512).unwrap();
         let mut wrong_journal =
-            DurableOperationEvidenceJournal::open(&wrong_path, session_fingerprint, 512)
-                .unwrap();
+            DurableOperationEvidenceJournal::open(&wrong_path, session_fingerprint, 512).unwrap();
         permit_journal
             .admit(
                 operation_id,
@@ -2070,7 +2067,9 @@ mod tests {
                 [0x93; 32],
             )
             .unwrap();
-        guard.mark_unknown_with_wal(&mut journal, 4, [0x94; 32]).unwrap();
+        guard
+            .mark_unknown_with_wal(&mut journal, 4, [0x94; 32])
+            .unwrap();
 
         drop(journal);
         cleanup_wal_path(&path);
@@ -2147,7 +2146,9 @@ mod tests {
                 [0xA5; 32],
             )
             .unwrap();
-        guard.mark_unknown_with_wal(&mut journal, 8, [0xA6; 32]).unwrap();
+        guard
+            .mark_unknown_with_wal(&mut journal, 8, [0xA6; 32])
+            .unwrap();
 
         drop(journal);
         cleanup_wal_path(&path);
