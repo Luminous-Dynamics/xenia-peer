@@ -1538,6 +1538,23 @@ mod tests {
     }
 
     #[test]
+    fn request_fields_cannot_diverge_from_the_immutable_wal_admission_snapshot() {
+        let gate = gate();
+        let mut request = request(1);
+        request.operation_sequence += 1;
+
+        assert_eq!(
+            gate.prepare_request(request).err(),
+            Some(DispatchGateError::OperationIdentityMismatch)
+        );
+        let snapshot = gate
+            .snapshot()
+            .unwrap_or_else(|error| panic!("snapshot failed: {error:?}"));
+        assert_eq!(snapshot.operation_count, 0);
+        assert_eq!(snapshot.prepared_operations, 0);
+    }
+
+    #[test]
     fn durable_attempt_is_synced_before_dispatch_guard_is_returned() {
         use crate::operation_evidence::{OperationDirection, OperationId, OperationState};
         use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
