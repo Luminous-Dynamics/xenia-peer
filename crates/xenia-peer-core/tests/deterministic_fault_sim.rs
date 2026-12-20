@@ -7,10 +7,13 @@
 //! transport, authorization engine, or proof of filesystem durability. It
 //! establishes replayable semantics that later adapters must match.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct OperationId(u128);
+use xenia_peer_core::operation_evidence::OperationId;
+
+fn operation_id(value: u128) -> OperationId {
+    OperationId(value.to_be_bytes())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
@@ -119,10 +122,10 @@ struct OperationSummary {
 struct Simulation {
     active_authority_epoch: u64,
     durable_wal: Vec<WalRecord>,
-    operations: BTreeMap<OperationId, Operation>,
+    operations: HashMap<OperationId, Operation>,
     // The invocation counter belongs to the external effect-owner oracle, not
     // the simulated process. It therefore survives CrashRestart.
-    effect_invocations: BTreeMap<OperationId, u32>,
+    effect_invocations: HashMap<OperationId, u32>,
 }
 
 impl Simulation {
@@ -130,8 +133,8 @@ impl Simulation {
         Self {
             active_authority_epoch,
             durable_wal: Vec::new(),
-            operations: BTreeMap::new(),
-            effect_invocations: BTreeMap::new(),
+            operations: HashMap::new(),
+            effect_invocations: HashMap::new(),
         }
     }
 
@@ -483,7 +486,7 @@ fn assert_replay_invariant(condition: bool, seed: u64, report: &SeededReport, in
 }
 
 fn run_seeded_trace(seed: u64) -> SeededReport {
-    let id = OperationId(0x5845_4e49_4100_0000_0000_0000_0000_0001);
+    let id = operation_id(0x5845_4e49_4100_0000_0000_0000_0000_0001);
     let mut random_state = seed ^ 0x9E37_79B9_7F4A_7C15;
     if random_state == 0 {
         random_state = 1;
@@ -618,7 +621,7 @@ impl FaultInjectableJournal {
         &mut self,
         id: OperationId,
         sync_fault: SyncFault,
-        effect_invocations: &mut BTreeMap<OperationId, u32>,
+        effect_invocations: &mut HashMap<OperationId, u32>,
     ) -> Result<(), JournalError> {
         self.append(WalRecord::Attempted { id }, false)?;
         // The external effect is never invoked unless the attempt marker's
@@ -632,7 +635,7 @@ impl FaultInjectableJournal {
 
 #[test]
 fn wal_append_failure_never_admits_or_invokes_an_effect() {
-    let id = OperationId(8);
+    let id = operation_id(8);
     let mut journal = FaultInjectableJournal::default();
 
     assert_eq!(
@@ -656,7 +659,7 @@ fn wal_append_failure_never_admits_or_invokes_an_effect() {
 
 #[test]
 fn attempt_sync_failure_before_durable_commit_recovers_unattempted() {
-    let id = OperationId(9);
+    let id = operation_id(9);
     let mut journal = FaultInjectableJournal::default();
     let mut effect_invocations = BTreeMap::new();
 
@@ -690,7 +693,7 @@ fn attempt_sync_failure_before_durable_commit_recovers_unattempted() {
 
 #[test]
 fn attempt_sync_error_after_durable_commit_is_conservative_unknown() {
-    let id = OperationId(10);
+    let id = operation_id(10);
     let mut journal = FaultInjectableJournal::default();
     let mut effect_invocations = BTreeMap::new();
 
@@ -724,7 +727,7 @@ fn attempt_sync_error_after_durable_commit_is_conservative_unknown() {
 
 #[test]
 fn successful_attempt_sync_is_the_only_path_to_effect_invocation() {
-    let id = OperationId(11);
+    let id = operation_id(11);
     let mut journal = FaultInjectableJournal::default();
     let mut effect_invocations = BTreeMap::new();
 
@@ -752,7 +755,7 @@ fn successful_attempt_sync_is_the_only_path_to_effect_invocation() {
 
 #[test]
 fn torn_or_corrupt_journal_tail_fails_closed_during_replay() {
-    let id = OperationId(12);
+    let id = operation_id(12);
     let mut journal = FaultInjectableJournal::default();
     journal
         .append_and_sync(
@@ -772,7 +775,7 @@ fn torn_or_corrupt_journal_tail_fails_closed_during_replay() {
 
 #[test]
 fn admitted_and_attempted_crash_states_recover_differently() {
-    let id = OperationId(1);
+    let id = operation_id(1);
     let mut simulation = Simulation::new(7);
 
     simulation.admit(id, 7, [1; 32]).unwrap();
@@ -788,7 +791,7 @@ fn admitted_and_attempted_crash_states_recover_differently() {
 
 #[test]
 fn unknown_never_retries_and_does_not_duplicate_effects() {
-    let id = OperationId(2);
+    let id = operation_id(2);
     let mut simulation = Simulation::new(1);
 
     simulation.admit(id, 1, [2; 32]).unwrap();
@@ -803,7 +806,7 @@ fn unknown_never_retries_and_does_not_duplicate_effects() {
 
 #[test]
 fn revoke_and_begin_dispatch_have_two_explicit_linearization_orders() {
-    let id = OperationId(3);
+    let id = operation_id(3);
 
     let mut begin_first = Simulation::new(1);
     begin_first.admit(id, 1, [3; 32]).unwrap();
@@ -826,7 +829,7 @@ fn revoke_and_begin_dispatch_have_two_explicit_linearization_orders() {
 
 #[test]
 fn transport_acceptance_peer_receipt_and_application_observation_are_distinct() {
-    let id = OperationId(4);
+    let id = operation_id(4);
     let mut simulation = Simulation::new(1);
 
     simulation.admit(id, 1, [4; 32]).unwrap();
@@ -854,7 +857,7 @@ fn transport_acceptance_peer_receipt_and_application_observation_are_distinct() 
 
 #[test]
 fn durable_owner_and_peer_receipts_survive_restart_without_stage_promotion() {
-    let id = OperationId(6);
+    let id = operation_id(6);
     let mut simulation = Simulation::new(1);
 
     simulation.admit(id, 1, [6; 32]).unwrap();
@@ -884,7 +887,7 @@ fn durable_owner_and_peer_receipts_survive_restart_without_stage_promotion() {
 
 #[test]
 fn recovered_unattempted_operation_cannot_resume_under_a_stale_authority_epoch() {
-    let id = OperationId(7);
+    let id = operation_id(7);
     let mut simulation = Simulation::new(1);
 
     simulation.admit(id, 1, [7; 32]).unwrap();
@@ -899,7 +902,7 @@ fn recovered_unattempted_operation_cannot_resume_under_a_stale_authority_epoch()
 
 #[test]
 fn stable_operation_id_is_idempotent_only_for_the_same_context() {
-    let id = OperationId(5);
+    let id = operation_id(5);
     let mut simulation = Simulation::new(1);
 
     simulation.admit(id, 1, [5; 32]).unwrap();
@@ -1111,7 +1114,7 @@ struct ModelCapabilityJournal {
     next_event_sequence: u64,
     journal_instance_id: u64,
     failed_closed: bool,
-    operations: BTreeMap<OperationId, ModelCapabilityOperation>,
+    operations: HashMap<OperationId, ModelCapabilityOperation>,
 }
 
 impl ModelCapabilityJournal {
@@ -1125,7 +1128,7 @@ impl ModelCapabilityJournal {
             next_event_sequence: 1,
             journal_instance_id,
             failed_closed: false,
-            operations: BTreeMap::new(),
+            operations: HashMap::new(),
         }
     }
 
@@ -1291,7 +1294,7 @@ impl ModelCapabilityJournal {
 
 #[test]
 fn capability_from_attempted_operation_is_stale() {
-    let id = OperationId(0xC001);
+    let id = operation_id(0xC001);
     let mut journal = ModelCapabilityJournal::new(7);
     journal.admit(id, 7, [0xA1; 32]).unwrap();
     let capability = journal.verified_admission(id).unwrap();
@@ -1306,8 +1309,8 @@ fn capability_from_attempted_operation_is_stale() {
 
 #[test]
 fn unrelated_wal_append_does_not_stale_an_admission_capability() {
-    let first = OperationId(0xC002);
-    let sibling = OperationId(0xC003);
+    let first = operation_id(0xC002);
+    let sibling = operation_id(0xC003);
     let mut journal = ModelCapabilityJournal::new(7);
     journal.admit(first, 7, [0xA2; 32]).unwrap();
     let capability = journal.verified_admission(first).unwrap();
@@ -1321,7 +1324,7 @@ fn unrelated_wal_append_does_not_stale_an_admission_capability() {
 
 #[test]
 fn two_capabilities_for_one_operation_still_produce_one_permit() {
-    let id = OperationId(0xC004);
+    let id = operation_id(0xC004);
     let mut journal = ModelCapabilityJournal::new(7);
     journal.admit(id, 7, [0xA4; 32]).unwrap();
     let first = journal.verified_admission(id).unwrap();
@@ -1336,7 +1339,7 @@ fn two_capabilities_for_one_operation_still_produce_one_permit() {
 
 #[test]
 fn byte_identical_copied_journal_cannot_consume_foreign_admission_capability() {
-    let operation_id = OperationId(0xC006);
+    let operation_id = operation_id(0xC006);
     let mut original = ModelCapabilityJournal::new_with_instance(7, 101);
     let mut copied = ModelCapabilityJournal::new_with_instance(7, 202);
     original.admit(operation_id, 7, [0xA6; 32]).unwrap();
@@ -1351,7 +1354,7 @@ fn byte_identical_copied_journal_cannot_consume_foreign_admission_capability() {
 
 #[test]
 fn explicit_pre_attempt_cancel_releases_same_operation_for_reprepare() {
-    let operation_id = OperationId(0xC007);
+    let operation_id = operation_id(0xC007);
     let mut journal = ModelCapabilityJournal::new_with_instance(7, 303);
     journal.admit(operation_id, 7, [0xA7; 32]).unwrap();
     let first = journal.verified_admission(operation_id).unwrap();
@@ -1367,8 +1370,8 @@ fn explicit_pre_attempt_cancel_releases_same_operation_for_reprepare() {
 
 #[test]
 fn failed_not_committed_compensation_blocks_gate_until_recovery() {
-    let operation_id = OperationId(0xC008);
-    let other_id = OperationId(0xC009);
+    let operation_id = operation_id(0xC008);
+    let other_id = operation_id(0xC009);
     let mut journal = ModelCapabilityJournal::new_with_instance(7, 404);
     journal.admit(operation_id, 7, [0xA8; 32]).unwrap();
     let capability = journal.verified_admission(operation_id).unwrap();
@@ -1388,7 +1391,7 @@ fn failed_not_committed_compensation_blocks_gate_until_recovery() {
 
 #[test]
 fn authority_epoch_change_stales_an_unattempted_capability() {
-    let id = OperationId(0xC005);
+    let id = operation_id(0xC005);
     let mut journal = ModelCapabilityJournal::new(7);
     journal.admit(id, 7, [0xA5; 32]).unwrap();
     let capability = journal.verified_admission(id).unwrap();
@@ -1580,7 +1583,7 @@ impl A3EffectModel {
 
 #[test]
 fn a3_owner_requires_attempted_record_inside_witness_checkpoint() {
-    let mut model = A3EffectModel::new(OperationId(0xA301), [0xA3; 32]);
+    let mut model = A3EffectModel::new(operation_id(0xA301), [0xA3; 32]);
     assert_eq!(
         model.anchor_attempted(1),
         Err(A3ModelError::NotAttempted)
@@ -1595,7 +1598,7 @@ fn a3_owner_requires_attempted_record_inside_witness_checkpoint() {
 
 #[test]
 fn a3_owner_is_not_invoked_when_attempt_suffix_is_unanchored() {
-    let mut model = A3EffectModel::new(OperationId(0xA302), [0xA4; 32]);
+    let mut model = A3EffectModel::new(operation_id(0xA302), [0xA4; 32]);
     model.mark_attempted().unwrap();
     model.witness.available = false;
     let capability = model.anchor_attempted(1);
@@ -1605,7 +1608,7 @@ fn a3_owner_is_not_invoked_when_attempt_suffix_is_unanchored() {
 
 #[test]
 fn a3_owner_revalidates_live_witness_and_invokes_once() {
-    let mut model = A3EffectModel::new(OperationId(0xA303), [0xA5; 32]);
+    let mut model = A3EffectModel::new(operation_id(0xA303), [0xA5; 32]);
     model.mark_attempted().unwrap();
     let capability = model.anchor_attempted(1).unwrap();
     model
@@ -1622,7 +1625,7 @@ fn a3_owner_revalidates_live_witness_and_invokes_once() {
 
 #[test]
 fn a3_owner_fails_closed_if_witness_disappears_after_capability_mint() {
-    let mut model = A3EffectModel::new(OperationId(0xA304), [0xA6; 32]);
+    let mut model = A3EffectModel::new(operation_id(0xA304), [0xA6; 32]);
     model.mark_attempted().unwrap();
     let capability = model.anchor_attempted(1).unwrap();
     model.witness.available = false;
@@ -1635,7 +1638,7 @@ fn a3_owner_fails_closed_if_witness_disappears_after_capability_mint() {
 
 #[test]
 fn a3_crash_after_attempt_anchor_but_before_owner_recovers_unknown() {
-    let mut model = A3EffectModel::new(OperationId(0xA305), [0xA7; 32]);
+    let mut model = A3EffectModel::new(operation_id(0xA305), [0xA7; 32]);
     model.mark_attempted().unwrap();
     let _capability = model.anchor_attempted(1).unwrap();
     model.crash_and_reopen();
@@ -1646,7 +1649,7 @@ fn a3_crash_after_attempt_anchor_but_before_owner_recovers_unknown() {
 
 #[test]
 fn a3_crash_after_owner_call_without_receipt_recovers_unknown() {
-    let mut model = A3EffectModel::new(OperationId(0xA306), [0xA8; 32]);
+    let mut model = A3EffectModel::new(operation_id(0xA306), [0xA8; 32]);
     model.mark_attempted().unwrap();
     let capability = model.anchor_attempted(1).unwrap();
     model
