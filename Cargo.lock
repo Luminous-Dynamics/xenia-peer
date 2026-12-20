@@ -9790,6 +9790,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "loom",
  "xenia-handshake",
  "xenia-wire",
 ]
