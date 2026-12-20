@@ -10,7 +10,7 @@ The stateless OperationJournalWitnessBundle signing helper remains useful for of
 
 A stateful witness does not accept a predecessor chosen by the caller.
 
-For one session, the service loads its independently retained checkpoint and validates the candidate as a strict append-only successor using the Merkle consistency proof. It constructs a receipt that binds:
+For one session, the service loads its independently retained checkpoint and validates either (a) a strict append-only successor using the Merkle consistency proof, or (b) a same-head timestamp renewal whose WAL sequence, chain digest, Merkle root, and operation-sequence high-water are unchanged while the host timestamp strictly advances. Same-head renewal advances the witness generation without inventing a WAL event. It constructs a receipt that binds:
 
 - session fingerprint;
 - witness-local monotonically increasing generation;
