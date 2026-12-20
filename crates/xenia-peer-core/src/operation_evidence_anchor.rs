@@ -145,9 +145,21 @@ pub struct VerifiedJournalAnchor {
     session_fingerprint: [u8; 32],
     clock_domain: u64,
     journal_sequence: u64,
+    wal_chain_digest: [u8; 32],
     last_operation_sequence: Option<u64>,
     previous_checkpoint_digest: Option<[u8; 32]>,
     signer_key_id: [u8; 16],
+}
+
+impl VerifiedJournalAnchor {
+    /// Check whether this token authorizes exactly the supplied recovered WAL head.
+    pub(crate) fn matches_head(&self, head: DurableOperationJournalHead) -> bool {
+        self.session_fingerprint == head.session_fingerprint
+            && self.clock_domain == head.clock_domain
+            && self.journal_sequence == head.journal_sequence
+            && self.wal_chain_digest == head.wal_chain_digest
+            && self.last_operation_sequence == head.last_operation_sequence
+    }
 }
 
 /// Fail-closed verification and advancement errors.
@@ -254,6 +266,7 @@ pub fn verify_startup_anchor(
                 session_fingerprint: head.session_fingerprint,
                 clock_domain: head.clock_domain,
                 journal_sequence: 0,
+                wal_chain_digest: [0; 32],
                 last_operation_sequence: None,
                 previous_checkpoint_digest: None,
                 signer_key_id,
@@ -296,6 +309,7 @@ pub fn verify_startup_anchor(
         session_fingerprint: head.session_fingerprint,
         clock_domain: head.clock_domain,
         journal_sequence: head.journal_sequence,
+        wal_chain_digest: head.wal_chain_digest,
         last_operation_sequence: head.last_operation_sequence,
         previous_checkpoint_digest: Some(checkpoint.checkpoint_digest()),
         signer_key_id,
@@ -309,7 +323,7 @@ pub fn verify_startup_anchor(
 /// before crossing the next irreversible effect boundary.
 pub fn advance_verified_anchor(
     store: &dyn MonotonicJournalAnchorStore,
-    verified: VerifiedJournalAnchor,
+    verified: &VerifiedJournalAnchor,
     next_head: DurableOperationJournalHead,
     signing_key: &SigningKey,
 ) -> Result<(SignedJournalAnchor, VerifiedJournalAnchor), JournalAnchorError> {
@@ -352,6 +366,7 @@ pub fn advance_verified_anchor(
         session_fingerprint: next_head.session_fingerprint,
         clock_domain: next_head.clock_domain,
         journal_sequence: next_head.journal_sequence,
+        wal_chain_digest: next_head.wal_chain_digest,
         last_operation_sequence: next_head.last_operation_sequence,
         previous_checkpoint_digest: Some(checkpoint.checkpoint_digest()),
         signer_key_id: verified.signer_key_id,
@@ -477,7 +492,7 @@ mod tests {
         let key = signing_key();
         let genesis = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis verify failed: {error:?}"));
-        advance_verified_anchor(&store, genesis, head(2, 2, Some(2)), &key)
+        advance_verified_anchor(&store, &genesis, head(2, 2, Some(2)), &key)
             .unwrap_or_else(|error| panic!("anchor advance failed: {error:?}"));
         assert_eq!(
             verify_startup_anchor(&store, [3; 16], head(1, 1, Some(1)), &key.verifying_key()).err(),
@@ -494,7 +509,7 @@ mod tests {
         let key = signing_key();
         let genesis = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis verify failed: {error:?}"));
-        advance_verified_anchor(&store, genesis, head(1, 1, Some(1)), &key)
+        advance_verified_anchor(&store, &genesis, head(1, 1, Some(1)), &key)
             .unwrap_or_else(|error| panic!("anchor advance failed: {error:?}"));
         assert_eq!(
             verify_startup_anchor(&store, [3; 16], head(2, 2, Some(2)), &key.verifying_key()).err(),
@@ -511,7 +526,7 @@ mod tests {
         let key = signing_key();
         let genesis = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis verify failed: {error:?}"));
-        advance_verified_anchor(&store, genesis, head(1, 1, Some(1)), &key)
+        advance_verified_anchor(&store, &genesis, head(1, 1, Some(1)), &key)
             .unwrap_or_else(|error| panic!("anchor advance failed: {error:?}"));
         assert_eq!(
             verify_startup_anchor(&store, [3; 16], head(1, 99, Some(1)), &key.verifying_key()).err(),
@@ -536,7 +551,7 @@ mod tests {
         let key = signing_key();
         let genesis = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis verify failed: {error:?}"));
-        advance_verified_anchor(&store, genesis, head(1, 1, Some(1)), &key)
+        advance_verified_anchor(&store, &genesis, head(1, 1, Some(1)), &key)
             .unwrap_or_else(|error| panic!("anchor advance failed: {error:?}"));
         assert_eq!(
             verify_startup_anchor(&store, [4; 16], head(1, 1, Some(1)), &key.verifying_key()).err(),
@@ -552,10 +567,10 @@ mod tests {
             .unwrap_or_else(|error| panic!("genesis A failed: {error:?}"));
         let genesis_b = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis B failed: {error:?}"));
-        advance_verified_anchor(&store, genesis_a, head(1, 1, Some(1)), &key)
+        advance_verified_anchor(&store, &genesis_a, head(1, 1, Some(1)), &key)
             .unwrap_or_else(|error| panic!("writer A failed: {error:?}"));
         assert_eq!(
-            advance_verified_anchor(&store, genesis_b, head(1, 2, Some(1)), &key).err(),
+            advance_verified_anchor(&store, &genesis_b, head(1, 2, Some(1)), &key).err(),
             Some(JournalAnchorError::Store(JournalAnchorStoreError::StaleWriter))
         );
     }
@@ -568,7 +583,7 @@ mod tests {
         let genesis = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis failed: {error:?}"));
         assert_eq!(
-            advance_verified_anchor(&store, genesis, head(1, 1, Some(1)), &other_key).err(),
+            advance_verified_anchor(&store, &genesis, head(1, 1, Some(1)), &other_key).err(),
             Some(JournalAnchorError::SignerKeyMismatch)
         );
     }
@@ -580,10 +595,10 @@ mod tests {
         let genesis = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis failed: {error:?}"));
         let (_, verified) =
-            advance_verified_anchor(&store, genesis, head(1, 1, Some(10)), &key)
+            advance_verified_anchor(&store, &genesis, head(1, 1, Some(10)), &key)
                 .unwrap_or_else(|error| panic!("first advance failed: {error:?}"));
         assert_eq!(
-            advance_verified_anchor(&store, verified, head(2, 2, Some(9)), &key).err(),
+            advance_verified_anchor(&store, &verified, head(2, 2, Some(9)), &key).err(),
             Some(JournalAnchorError::OperationSequenceRegression)
         );
     }
