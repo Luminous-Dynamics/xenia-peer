@@ -460,12 +460,42 @@ impl fmt::Debug for DurableOperationEvidenceJournal {
 }
 
 impl DurableOperationEvidenceJournal {
-    /// Open or create one journal, verify its full hash chain, replay it, and
-    /// durably convert every interrupted Attempted operation to UNKNOWN.
+    /// Open or create a journal using legacy local-chain integrity only.
+    ///
+    /// This compatibility path automatically recovers interrupted attempts.
+    /// It does not detect replacement with an older valid WAL prefix. New
+    /// deployments requiring rollback protection should use open_unrecovered,
+    /// verify an independent checkpoint, acknowledge it, and then recover.
     pub fn open(
         path: impl AsRef<Path>,
         session_fingerprint: [u8; 32],
         clock_domain: u64,
+    ) -> Result<Self, DurableOperationJournalError> {
+        Self::open_inner(path, session_fingerprint, clock_domain, false, true)
+    }
+
+    /// Open or create a journal for externally anchored startup.
+    ///
+    /// This method replays and verifies the existing byte chain but deliberately
+    /// does not recover interrupted attempts. The caller must compare
+    /// head_candidate() with an independent monotonic anchor, call
+    /// acknowledge_anchor_checkpoint(), and only then call
+    /// recover_interrupted_attempts(). All mutations remain blocked until
+    /// that sequence completes and the recovery-produced head is anchored.
+    pub fn open_unrecovered(
+        path: impl AsRef<Path>,
+        session_fingerprint: [u8; 32],
+        clock_domain: u64,
+    ) -> Result<Self, DurableOperationJournalError> {
+        Self::open_inner(path, session_fingerprint, clock_domain, true, false)
+    }
+
+    fn open_inner(
+        path: impl AsRef<Path>,
+        session_fingerprint: [u8; 32],
+        clock_domain: u64,
+        anchor_enforcement: bool,
+        recover_on_open: bool,
     ) -> Result<Self, DurableOperationJournalError> {
         let path = path.as_ref().to_path_buf();
         let lock_path = lock_path_for(&path);
@@ -513,6 +543,10 @@ impl DurableOperationEvidenceJournal {
             last_record_hash: [0; 32],
             last_event_tick: None,
             poisoned: false,
+            anchor_enforcement,
+            anchor_pending: anchor_enforcement,
+            recovery_complete: !anchor_enforcement,
+            recovery_in_progress: false,
         };
         if !path_existed {
             sync_parent_directory(&journal.path)?;
@@ -522,7 +556,9 @@ impl DurableOperationEvidenceJournal {
         // can observe a committed state or dispatch a new protected effect.
         // This also re-establishes durability after a prior sync error.
         journal.file.sync_all()?;
-        journal.recover_interrupted_attempts()?;
+        if recover_on_open {
+            journal.recover_interrupted_attempts_inner()?;
+        }
         Ok(journal)
     }
 
