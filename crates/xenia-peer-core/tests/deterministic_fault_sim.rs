@@ -320,13 +320,23 @@ impl Simulation {
 
         // Any durable Attempted without a durable owner result is ambiguous.
         // This includes a crash after Attempted sync but before begin_dispatch.
-        for operation in recovered.operations.values_mut() {
-            if operation.stage == Stage::Attempted {
-                operation.stage = Stage::Unknown;
-            }
-        }
-
+        // Persist the conservative UNKNOWN recovery event so subsequent
+        // restarts replay the same terminal evidence rather than synthesizing
+        // an in-memory-only state on every reopen.
         recovered.durable_wal = durable_wal;
+        let unresolved_attempts = recovered
+            .operations
+            .iter()
+            .filter_map(|(id, operation)| {
+                (operation.stage == Stage::Attempted).then_some(*id)
+            })
+            .collect::<Vec<_>>();
+        for id in unresolved_attempts {
+            recovered.append(WalRecord::OwnerOutcome {
+                id,
+                outcome: OwnerOutcome::Unknown,
+            })?;
+        }
         *self = recovered;
         Ok(())
     }
@@ -433,7 +443,13 @@ fn next_random(state: &mut u64) -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SeededReport {
     summary: OperationSummary,
+    operation_contexts: Vec<(OperationId, u64, [u8; 32])>,
+    operation_summaries: Vec<(OperationId, OperationSummary)>,
     trace: Vec<(u64, u64, SimEvent, Result<(), SimError>)>,
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn render_replay_artifact(
@@ -449,8 +465,14 @@ fn render_replay_artifact(
     artifact.push_str(&format!("commit={commit}\n"));
     artifact.push_str(&format!("seed={seed}\n"));
     artifact.push_str("initial_state=authority_epoch:1\n");
-    artifact.push_str("operation_id=0x58454e49410000000000000000000001\n");
-    artifact.push_str("context_digest=0xa5_repeated_32_bytes\n");
+    for (operation_id, authority_epoch, context_digest) in &report.operation_contexts {
+        artifact.push_str(&format!(
+            "operation_id={} authority_epoch={} context_digest={}\n",
+            hex_bytes(&operation_id.0),
+            authority_epoch,
+            hex_bytes(context_digest),
+        ));
+    }
     artifact.push_str(&format!(
         "first_violated_invariant={first_violated_invariant}\n"
     ));
@@ -459,7 +481,7 @@ fn render_replay_artifact(
             "event[{order}] tick={tick} event={event:?} result={result:?}\n"
         ));
     }
-    artifact.push_str(&format!("final_state={:?}\n", report.summary));
+    artifact.push_str(&format!("final_state={:?}\n", report.operation_summaries));
     artifact
 }
 
@@ -535,8 +557,11 @@ fn run_seeded_trace(seed: u64) -> SeededReport {
 
     let mut simulation = Simulation::new(1);
     let trace = scheduler.run(&mut simulation);
+    let summary = simulation.summary(id);
     SeededReport {
-        summary: simulation.summary(id),
+        summary,
+        operation_contexts: vec![(id, 1, [0xA5; 32])],
+        operation_summaries: vec![(id, summary)],
         trace,
     }
 }
@@ -661,7 +686,7 @@ fn wal_append_failure_never_admits_or_invokes_an_effect() {
 fn attempt_sync_failure_before_durable_commit_recovers_unattempted() {
     let id = operation_id(9);
     let mut journal = FaultInjectableJournal::default();
-    let mut effect_invocations = BTreeMap::new();
+    let mut effect_invocations = HashMap::new();
 
     journal
         .append_and_sync(
