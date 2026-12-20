@@ -12,6 +12,8 @@ The peer app now uses:
 
 Iroh 1.0.2 already uses Reqwest's rustls-no-provider feature and selects Ring through its tls-ring feature across QUIC, relay and DNS paths. The app configuration is aligned with that explicit design.
 
+Cargo.lock retains optional aws-lc-rs/aws-lc-sys dependency entries because upstream Rustls/WebPKI manifests declare those optional dependencies; Cargo's lock format resolves them even when their features are not enabled. The selected Xenia feature graph is Ring-only: Reqwest uses rustls-no-provider, Rustls selects ring, and no AWS-LC feature is enabled. Exact-version cargo-vet exemptions are scoped to these lock-only optional packages and must be revisited if the feature graph changes.
+
 This is not a claim that Ring is universally safer or faster than AWS-LC. It is a consistency decision for this graph: no implicit provider selection, no duplicate provider build through Reqwest defaults, and one intentional process-level provider.
 
 ## Certificate validation security update
