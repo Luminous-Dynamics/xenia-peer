@@ -696,6 +696,118 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Default)]
+    struct RollbackResistantMemoryWitnessStore {
+        inner: Arc<Mutex<RollbackResistantMemoryState>>,
+    }
+
+    #[derive(Clone, Default)]
+    struct RollbackResistantMemoryState {
+        database: HashMap<[u8; 32], StoredOperationWitnessState>,
+        // Test analogue of an HSM/remote monotonic floor. The simulated
+        // database snapshot intentionally excludes this map.
+        protected_floor: HashMap<[u8; 32], (u64, [u8; 32])>,
+    }
+
+    impl RollbackResistantMemoryWitnessStore {
+        fn database_snapshot(
+            &self,
+        ) -> Result<HashMap<[u8; 32], StoredOperationWitnessState>, OperationJournalWitnessStoreError> {
+            self.inner
+                .lock()
+                .map(|state| state.database.clone())
+                .map_err(|_| OperationJournalWitnessStoreError::Poisoned)
+        }
+
+        fn restore_database_snapshot(
+            &self,
+            snapshot: HashMap<[u8; 32], StoredOperationWitnessState>,
+        ) -> Result<(), OperationJournalWitnessStoreError> {
+            self.inner
+                .lock()
+                .map(|mut state| state.database = snapshot)
+                .map_err(|_| OperationJournalWitnessStoreError::Poisoned)
+        }
+
+        fn load_checked(
+            state: &RollbackResistantMemoryState,
+            session_fingerprint: [u8; 32],
+        ) -> Result<Option<StoredOperationWitnessState>, OperationJournalWitnessStoreError> {
+            let stored = state.database.get(&session_fingerprint);
+            let floor = state.protected_floor.get(&session_fingerprint);
+            match (stored, floor) {
+                (None, None) => Ok(None),
+                (Some(stored), Some((generation, checkpoint_fingerprint)))
+                    if stored.generation == *generation
+                        && stored.receipt.checkpoint_fingerprint == *checkpoint_fingerprint =>
+                {
+                    Ok(Some(stored.clone()))
+                }
+                // Missing, older, newer, or conflicting database state is
+                // not silently repaired from a backup. The protected floor
+                // remains authoritative and requires explicit recovery.
+                _ => Err(OperationJournalWitnessStoreError::RollbackDetected),
+            }
+        }
+    }
+
+    impl OperationJournalWitnessStateStore for RollbackResistantMemoryWitnessStore {
+        fn load(
+            &self,
+            session_fingerprint: [u8; 32],
+        ) -> Result<Option<StoredOperationWitnessState>, OperationJournalWitnessStoreError> {
+            let state = self
+                .inner
+                .lock()
+                .map_err(|_| OperationJournalWitnessStoreError::Poisoned)?;
+            Self::load_checked(&state, session_fingerprint)
+        }
+
+        fn compare_and_swap(
+            &self,
+            session_fingerprint: [u8; 32],
+            expected_generation: Option<u64>,
+            expected_previous_fingerprint: Option<[u8; 32]>,
+            next: StoredOperationWitnessState,
+        ) -> Result<StoredOperationWitnessState, OperationJournalWitnessStoreError> {
+            if next.checkpoint.session_fingerprint != session_fingerprint
+                || next.generation != next.receipt.generation
+            {
+                return Err(OperationJournalWitnessStoreError::InvalidTransition);
+            }
+            let mut state = self
+                .inner
+                .lock()
+                .map_err(|_| OperationJournalWitnessStoreError::Poisoned)?;
+            let current = Self::load_checked(&state, session_fingerprint)?;
+            match (expected_generation, current.as_ref()) {
+                (None, None)
+                    if expected_previous_fingerprint.is_none()
+                        && next.generation == 1
+                        && next.receipt.previous_checkpoint_fingerprint.is_none()
+                        && next.checkpoint.journal_sequence == 0 => {}
+                (Some(expected), Some(current))
+                    if expected == current.generation
+                        && expected_previous_fingerprint
+                            == current.checkpoint.fingerprint().ok()
+                        && next.generation == expected.saturating_add(1)
+                        && next.receipt.previous_checkpoint_fingerprint
+                            == expected_previous_fingerprint => {}
+                _ => return Err(OperationJournalWitnessStoreError::CompareAndSwapConflict),
+            }
+
+            // The state and protected floor move together in this model. A
+            // production backend must provide equivalent crash atomicity
+            // across its database and HSM/remote monotonic primitive.
+            state.database.insert(session_fingerprint, next.clone());
+            state.protected_floor.insert(
+                session_fingerprint,
+                (next.generation, next.receipt.checkpoint_fingerprint),
+            );
+            Ok(next)
+        }
+    }
+
     fn make_checkpoint(
         records: &[[u8; 32]],
         session: [u8; 32],
@@ -768,6 +880,58 @@ mod tests {
         )
         .unwrap_or_else(|error| panic!("proof construction failed: {error:?}"));
         (candidate, proof)
+    }
+
+
+    #[test]
+    fn restoring_an_older_database_snapshot_cannot_roll_back_the_witness() {
+        let host = SigningKey::from_bytes(&[51; 32]);
+        let signer = SigningKey::from_bytes(&[52; 32]);
+        let store = RollbackResistantMemoryWitnessStore::default();
+        let witness = StatefulOperationJournalWitness::new(
+            store.clone(),
+            signer,
+            host.verifying_key().to_bytes(),
+        )
+        .unwrap_or_else(|error| panic!("witness construction failed: {error:?}"));
+
+        let genesis = genesis(&host);
+        witness
+            .commit_checkpoint(genesis.clone(), None)
+            .unwrap_or_else(|error| panic!("genesis commit failed: {error:?}"));
+        let old_database_snapshot = store
+            .database_snapshot()
+            .unwrap_or_else(|error| panic!("database snapshot failed: {error:?}"));
+
+        let (checkpoint_a, proof_a) = successor(&host, &genesis, [71; 32], 110);
+        witness
+            .commit_checkpoint(checkpoint_a, Some(&proof_a))
+            .unwrap_or_else(|error| panic!("successor commit failed: {error:?}"));
+
+        // Simulate restoration of the database volume from its old snapshot.
+        // The independent monotonic floor is deliberately not restored.
+        store
+            .restore_database_snapshot(old_database_snapshot)
+            .unwrap_or_else(|error| panic!("database restore failed: {error:?}"));
+
+        assert_eq!(
+            witness.retained_state([7; 32]),
+            Err(StatefulOperationWitnessError::Store(
+                OperationJournalWitnessStoreError::RollbackDetected
+            ))
+        );
+
+        let (conflicting_checkpoint, conflicting_proof) =
+            successor(&host, &genesis, [72; 32], 111);
+        assert_eq!(
+            witness.commit_checkpoint(
+                conflicting_checkpoint,
+                Some(&conflicting_proof)
+            ),
+            Err(StatefulOperationWitnessError::Store(
+                OperationJournalWitnessStoreError::RollbackDetected
+            ))
+        );
     }
 
     #[test]
