@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::m1_session::M1Permission;
+use crate::operation_evidence_anchor::VerifiedJournalAnchor;
 use crate::operation_evidence::{
     AdmissionResult, OperationContext, OperationDirection, OperationEvidenceError,
     OperationEvidenceEvent, OperationEvidenceLedger, OperationId, OperationSnapshot,
@@ -74,6 +75,14 @@ pub enum DurableOperationJournalError {
     ReplayDivergence,
     /// A write/sync failed; the journal is poisoned and must be reopened.
     Poisoned,
+    /// The WAL has been durably advanced but its external checkpoint is not committed.
+    AnchorCheckpointRequired,
+    /// Anchored startup has not yet verified the recovered WAL prefix.
+    RecoveryNotCompleted,
+    /// This journal instance was not opened with anchor enforcement enabled.
+    AnchorEnforcementDisabled,
+    /// The supplied signed checkpoint does not match the exact current WAL head.
+    AnchorHeadMismatch,
 }
 
 impl fmt::Display for DurableOperationJournalError {
@@ -109,6 +118,10 @@ impl fmt::Display for DurableOperationJournalError {
                 )
             }
             Self::Poisoned => write!(f, "operation WAL is poisoned; reopen and reconcile"),
+            Self::AnchorCheckpointRequired => write!(f, "operation WAL head requires an independent anchor checkpoint"),
+            Self::RecoveryNotCompleted => write!(f, "operation WAL recovery is not complete"),
+            Self::AnchorEnforcementDisabled => write!(f, "operation WAL was opened without anchor enforcement"),
+            Self::AnchorHeadMismatch => write!(f, "verified anchor does not match the exact current WAL head"),
         }
     }
 }
@@ -426,6 +439,10 @@ pub struct DurableOperationEvidenceJournal {
     last_record_hash: [u8; 32],
     last_event_tick: Option<u64>,
     poisoned: bool,
+    anchor_enforcement: bool,
+    anchor_pending: bool,
+    recovery_complete: bool,
+    recovery_in_progress: bool,
 }
 
 impl fmt::Debug for DurableOperationEvidenceJournal {
