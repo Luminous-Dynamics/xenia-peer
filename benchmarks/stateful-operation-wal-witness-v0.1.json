@@ -1,0 +1,333 @@
+{
+  "schema": "xenia-stateful-operation-wal-witness-benchmark-v0.1",
+  "status": "preregistered_unmeasured",
+  "scope": {
+    "implementation": "crates/xenia-peer-core/src/operation_evidence_witness_store.rs",
+    "production_storage_backend": false,
+    "test_storage_backend": "in-memory CAS model plus separate simulated anti-rollback floor; production storage remains unimplemented",
+    "measured_results": false,
+    "security_boundary": "durable authenticated store in a separate witness failure domain"
+  },
+  "invariants": {
+    "witness_reads_its_own_predecessor": true,
+    "caller_cannot_choose_witness_predecessor": true,
+    "signature_not_released_before_durable_cas": true,
+    "same_candidate_retry_returns_original_receipt": true,
+    "conflicting_successor_loses_cas": true,
+    "witness_generation_strictly_increases": true,
+    "witness_clock_is_local_not_host_supplied": true,
+    "witness_timestamp_never_regresses": true,
+    "witness_key_differs_from_host_key": true,
+    "duplicate_witness_keys_do_not_increase_quorum": true,
+    "quorum_requires_honest_intersection": true,
+    "checkpoint_and_receipt_freshness_are_explicit": true,
+    "same_head_renewal_requires_identical_wal_head_and_later_timestamp": true,
+    "same_head_renewal_does_not_invent_wal_event": true,
+    "database_snapshot_rollback_detected_against_independent_generation_floor": true
+  },
+  "fault_scenarios": [
+    {
+      "id": "STW-001",
+      "name": "first-use-empty-genesis",
+      "expected": "GenerationOneStored"
+    },
+    {
+      "id": "STW-002",
+      "name": "first-use-nonempty-checkpoint",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-003",
+      "name": "first-use-nonempty-checkpoint-with-valid-host-signature",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-004",
+      "name": "successor-without-consistency-proof",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-005",
+      "name": "candidate-from-wrong-predecessor",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-006",
+      "name": "candidate-replays-exact-current-head",
+      "expected": "OriginalReceiptReturned"
+    },
+    {
+      "id": "STW-007",
+      "name": "candidate-is-different-successor-of-retained-predecessor",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-008",
+      "name": "two-concurrent-successors-of-same-predecessor",
+      "expected": "ExactlyOneCommit"
+    },
+    {
+      "id": "STW-009",
+      "name": "two-concurrent-identical-candidates",
+      "expected": "OneCommitOneIdempotentReceipt"
+    },
+    {
+      "id": "STW-010",
+      "name": "store-cas-generation-conflict",
+      "expected": "FailClosed"
+    },
+    {
+      "id": "STW-011",
+      "name": "store-returns-different-durable-state",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-012",
+      "name": "witness-store-unavailable",
+      "expected": "FailClosedNoSignature"
+    },
+    {
+      "id": "STW-013",
+      "name": "crash-before-cas",
+      "expected": "NoReceiptExposed"
+    },
+    {
+      "id": "STW-014",
+      "name": "crash-after-cas-before-response",
+      "expected": "RetryReturnsSameReceipt"
+    },
+    {
+      "id": "STW-015",
+      "name": "witness-process-restart",
+      "expected": "RetainedGenerationAndCheckpointRecovered"
+    },
+    {
+      "id": "STW-016",
+      "name": "host-key-equals-witness-key",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-017",
+      "name": "duplicate-witness-key-in-committee",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-018",
+      "name": "duplicate-receipt-in-quorum",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-019",
+      "name": "untrusted-witness-receipt",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-020",
+      "name": "quorum-too-small-for-honest-intersection",
+      "expected": "PolicyRejected"
+    },
+    {
+      "id": "STW-021",
+      "name": "one-byzantine-witness-double-signs-two-forks",
+      "expected": "AtMostOneThreeOfFourQuorum"
+    },
+    {
+      "id": "STW-022",
+      "name": "receipt-from-old-predecessor",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-023",
+      "name": "witness-clock-regresses",
+      "expected": "FailClosed"
+    },
+    {
+      "id": "STW-024",
+      "name": "host-checkpoint-timestamp-in-future",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-025",
+      "name": "witness-receipt-from-future",
+      "expected": "RejectedByFreshnessVerifier"
+    },
+    {
+      "id": "STW-026",
+      "name": "witness-receipt-too-old",
+      "expected": "RejectedByFreshnessVerifier"
+    },
+    {
+      "id": "STW-027",
+      "name": "witness-store-snapshot-rollback",
+      "expected": "RollbackDetectedIfProtectedFloorPersists",
+      "implemented_in_test_model": true,
+      "note": "The test fixture restores only the database snapshot while preserving an independent monotonic generation/fingerprint floor."
+    },
+    {
+      "id": "STW-028",
+      "name": "network-partition-below-quorum",
+      "expected": "UnavailableFailClosed"
+    },
+    {
+      "id": "STW-029",
+      "name": "network-partition-with-quorum",
+      "expected": "OnlyQuorumTransitionAccepted"
+    },
+    {
+      "id": "STW-030",
+      "name": "host-restarts-after-unanchored-suffix",
+      "expected": "NoAutomaticPromotion"
+    },
+    {
+      "id": "STW-031",
+      "name": "same-head-checkpoint-timestamp-renewal",
+      "expected": "WitnessGenerationAdvancesHeadRemainsIdentical"
+    },
+    {
+      "id": "STW-032",
+      "name": "quorum-includes-honest-witness-behind-common-frontier",
+      "expected": "v0.1-reject-until-caught-up-v0.2-may-accept-with-per-witness-proof"
+    },
+    {
+      "id": "STW-033",
+      "name": "per-witness-predecessors-extend-same-candidate",
+      "expected": "v0.2-verify-each-witness-chain-independently"
+    },
+    {
+      "id": "STW-034",
+      "name": "quorum-anchored-attempt-checkpoints-wrong-operation",
+      "expected": "RejectCapability"
+    },
+    {
+      "id": "STW-035",
+      "name": "quorum-anchored-attempt-event-not-in-checkpoint-prefix",
+      "expected": "RejectCapability"
+    },
+    {
+      "id": "STW-036",
+      "name": "A3-owner-revocation-wins-after-quorum-anchor",
+      "expected": "OwnerRejectsAtActualCommitLinearizationPoint"
+    },
+    {
+      "id": "STW-037",
+      "name": "database-restore-behind-protected-floor",
+      "expected": "RollbackDetectedNoNewWitnessSignature",
+      "status": "implemented_in_test_model"
+    },
+    {
+      "id": "STW-038",
+      "name": "protected-floor-restore-or-loss",
+      "expected": "UnavailableFailClosedNoSigning",
+      "status": "contract_requirement_not_production_implemented"
+    }
+  ],
+  "committee_matrix": [
+    {
+      "n": 4,
+      "f": 1,
+      "q": 3,
+      "minimum_honest_intersection": 1
+    },
+    {
+      "n": 7,
+      "f": 2,
+      "q": 5,
+      "minimum_honest_intersection": 1
+    },
+    {
+      "n": 10,
+      "f": 3,
+      "q": 7,
+      "minimum_honest_intersection": 1
+    },
+    {
+      "n": 16,
+      "f": 5,
+      "q": 11,
+      "minimum_honest_intersection": 1
+    }
+  ],
+  "storage_profiles": [
+    "in-memory-test-only",
+    "local-transactional-database",
+    "same-region-replicated-service",
+    "separately-administered-hsm-backed-monotonic-store",
+    "cross-region-witness-cluster"
+  ],
+  "performance_matrix": {
+    "committee_sizes": [
+      4,
+      7,
+      10,
+      16
+    ],
+    "concurrency_levels": [
+      1,
+      8,
+      32,
+      128
+    ],
+    "successor_counts": [
+      1000,
+      10000,
+      100000
+    ],
+    "network_profiles": [
+      "same-process",
+      "same-region-1ms",
+      "cross-region-40ms",
+      "partition-loss"
+    ],
+    "baselines": [
+      "stateless-ed25519-signature-only",
+      "stateful-load-verify-sign-cas",
+      "stateful-load-verify-sign-cas-with-quorum"
+    ],
+    "measure": [
+      "checkpoint_validation_latency",
+      "signature_sign_latency",
+      "signature_verify_latency",
+      "durable_cas_latency",
+      "end_to_end_quorum_latency",
+      "cas_conflict_rate",
+      "quorum_success_rate",
+      "storage_write_amplification",
+      "recovery_latency_after_restart"
+    ]
+  },
+  "provisional_targets_not_results": {
+    "honest_witness_double_signatures": 0,
+    "accepted_rollback_transitions": 0,
+    "duplicate_witness_quorum_count": 0,
+    "invalid_freshness_receipts_accepted": 0,
+    "same_region_witness_commit_p99_ms": 50,
+    "local_receipt_verify_p99_ms_for_quorum_up_to_7": 5,
+    "competing_successors_both_committed": 0
+  },
+  "measurement_requirements": {
+    "record_witness_storage_engine_and_durability_mode": true,
+    "record_replica_acknowledgement_policy": true,
+    "record_witness_key_administration_domain": true,
+    "record_host_and_witness_clock_source": true,
+    "record_committee_size_quorum_and_fault_budget": true,
+    "record_network_rtt_and_loss": true,
+    "record_percentiles_p50_p95_p99_p999": true,
+    "preserve_raw_samples_and_exact_binary_hashes": true,
+    "separate_in_memory_model_from_production_store_results": true,
+    "inject_crashes_before_and_after_durable_cas": true
+  },
+  "industry_comparison": {
+    "tuf": "Compare rollback/freeze resistance from persisted versions and expiry; Xenia adds per-operation execution evidence and witness receipts.",
+    "certificate_transparency_rfc9162": "Compare Merkle inclusion/consistency and split-view detection; Xenia adds durable per-witness single-successor CAS and Byzantine quorum intersection.",
+    "kafka": "Do not compare as a message broker. Compare only explicit producer/consumer evidence boundaries and exactly-once transaction scope.",
+    "postgresql_wal": "Compare durable CAS and restart recovery to documented synchronous durability settings; report acknowledgement and replication mode."
+  },
+  "protocol_limitations": {
+    "v0_1_common_predecessor_required": true,
+    "v0_2_per_witness_predecessor_attestations": "planned_not_implemented",
+    "v0_2_requires_per_witness_consistency_proof": true,
+    "a3_quorum_capability": "planned_not_implemented",
+    "a3_must_bind_exact_attempted_event": true,
+    "quorum_checkpoint_is_not_revocation_lock": true
+  }
+}
