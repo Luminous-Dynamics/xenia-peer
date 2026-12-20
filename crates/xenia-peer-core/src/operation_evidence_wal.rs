@@ -70,6 +70,8 @@ pub enum DurableOperationJournalError {
     },
     /// The journal sequence counter is exhausted.
     SequenceExhausted,
+    /// An anchored Attempted capability was already issued in this journal-open lifetime.
+    AttemptedCapabilityConsumed,
     /// The trusted anchor points beyond the recovered journal head.
     JournalBehindAnchor {
         /// Sequence durably recorded by the external witness.
@@ -114,6 +116,9 @@ impl fmt::Display for DurableOperationJournalError {
                 "operation WAL clock regressed from {previous} to {observed}"
             ),
             Self::SequenceExhausted => write!(f, "operation WAL sequence is exhausted"),
+            Self::AttemptedCapabilityConsumed => {
+                write!(f, "anchored Attempted capability was already issued")
+            }
             Self::JournalBehindAnchor { anchored_sequence, recovered_sequence } => write!(
                 f,
                 "operation WAL is behind anchor sequence {anchored_sequence} (recovered {recovered_sequence})"
@@ -440,6 +445,8 @@ pub struct DurableOperationEvidenceJournal {
     clock_domain: u64,
     ledger: OperationEvidenceLedger,
     operation_ids: HashSet<OperationId>,
+    /// Process-local one-shot A3 attempt capabilities; Attempted recovers to UNKNOWN after restart.
+    consumed_attempted_capabilities: HashSet<OperationId>,
     last_operation_sequence: Option<u64>,
     journal_sequence: u64,
     last_record_hash: [u8; 32],
@@ -512,6 +519,7 @@ impl DurableOperationEvidenceJournal {
             clock_domain,
             ledger: OperationEvidenceLedger::new(session_fingerprint, clock_domain),
             operation_ids: HashSet::new(),
+            consumed_attempted_capabilities: HashSet::new(),
             last_operation_sequence: None,
             journal_sequence: 0,
             last_record_hash: [0; 32],
@@ -801,6 +809,33 @@ impl DurableOperationEvidenceJournal {
     }
 
     /// Read the latest state of one operation.
+    /// Reserve the one-shot A3 capability for an operation whose durable
+    /// owner-attempt marker is currently in the WAL. The reservation is
+    /// process-local: after restart, open() recovers interrupted Attempted
+    /// operations as UNKNOWN, so no new attempt capability can be minted.
+    pub(crate) fn reserve_anchored_attempt_capability(
+        &mut self,
+        operation_id: OperationId,
+    ) -> Result<(), DurableOperationJournalError> {
+        let snapshot = self.ledger.snapshot(operation_id)?;
+        if snapshot.state != OperationState::Attempted {
+            return Err(DurableOperationJournalError::ReplayDivergence);
+        }
+        if !self.consumed_attempted_capabilities.insert(operation_id) {
+            return Err(DurableOperationJournalError::AttemptedCapabilityConsumed);
+        }
+        Ok(())
+    }
+
+    /// Whether an A3 Attempted capability has already been reserved in this
+    /// open journal lifetime.
+    pub(crate) fn anchored_attempt_capability_reserved(
+        &self,
+        operation_id: OperationId,
+    ) -> bool {
+        self.consumed_attempted_capabilities.contains(&operation_id)
+    }
+
     pub fn snapshot(
         &self,
         operation_id: OperationId,
