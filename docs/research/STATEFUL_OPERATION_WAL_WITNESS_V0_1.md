@@ -28,6 +28,8 @@ Two important retry cases are distinguished:
 
 The store must authenticate writers and provide durable rollback-resistant atomic CAS. A colocated file, local unkeyed database, or process-local mutex is not an independent trust anchor. If an attacker can roll back the witness store itself, the witness can be made to forget the transition and the guarantee is lost.
 
+The storage trait now makes the missing condition explicit: a production implementation must compare its restorable database row with a monotonic generation/fingerprint held outside that database snapshot. If a backup restore or failover presents an older or conflicting row, the store returns RollbackDetected and never signs from that state. The new test-only RollbackResistantMemoryWitnessStore models this separation: restoring an old database snapshot while leaving the protected floor at the newer generation makes both retained-state reads and competing-successor requests fail closed. This is a model of the contract, not a production HSM/TPM implementation or proof that an operator's real storage has this property.
+
 The witness time is generated locally by the witness process. A WAL host cannot choose an arbitrary future witness timestamp to poison future updates. Production deployments still need a time policy: clock regression fails closed, and verifiers must enforce checkpoint and receipt freshness.
 
 ## Quorum intersection
