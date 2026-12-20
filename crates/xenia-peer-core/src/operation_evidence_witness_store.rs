@@ -753,6 +753,59 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn concurrent_competing_successors_have_exactly_one_witness_winner() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let host = SigningKey::from_bytes(&[5; 32]);
+        let signer = SigningKey::from_bytes(&[6; 32]);
+        let store = MemoryWitnessStore::default();
+        let previous = genesis(&host);
+        let (candidate_a, proof_a) = successor(&host, &previous, [41; 32], 110);
+        let (candidate_b, proof_b) = successor(&host, &previous, [42; 32], 111);
+
+        let initializer = witness(store.clone(), &host, &signer);
+        initializer
+            .commit_checkpoint(previous, None)
+            .unwrap_or_else(|error| panic!("genesis commit failed: {error:?}"));
+
+        let witness_a = witness(store.clone(), &host, &signer);
+        let witness_b = witness(store.clone(), &host, &signer);
+        let barrier = Arc::new(Barrier::new(3));
+
+        let barrier_a = Arc::clone(&barrier);
+        let thread_a = thread::spawn(move || {
+            barrier_a.wait();
+            witness_a.commit_checkpoint(candidate_a, Some(&proof_a))
+        });
+        let barrier_b = Arc::clone(&barrier);
+        let thread_b = thread::spawn(move || {
+            barrier_b.wait();
+            witness_b.commit_checkpoint(candidate_b, Some(&proof_b))
+        });
+
+        barrier.wait();
+        let result_a = thread_a
+            .join()
+            .unwrap_or_else(|_| panic!("candidate A thread panicked"));
+        let result_b = thread_b
+            .join()
+            .unwrap_or_else(|_| panic!("candidate B thread panicked"));
+        assert_ne!(result_a.is_ok(), result_b.is_ok());
+
+        let retained = initializer
+            .retained_state([7; 32])
+            .unwrap_or_else(|error| panic!("retained state read failed: {error:?}"))
+            .unwrap_or_else(|| panic!("witness state disappeared"));
+        assert_eq!(retained.generation, 2);
+        assert!(
+            retained.checkpoint.wal_chain_digest == [41; 32]
+                || retained.checkpoint.wal_chain_digest == [42; 32]
+        );
+    }
+
     #[test]
     fn quorum_policy_requires_an_honest_intersection() {
         let safe = OperationJournalWitnessQuorumPolicy::new(4, 1, 3)
