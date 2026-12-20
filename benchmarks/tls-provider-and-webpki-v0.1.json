@@ -1,0 +1,164 @@
+{
+  "schema": "xenia-tls-provider-and-webpki-benchmark-v0.1",
+  "status": "preregistered_unmeasured",
+  "issue": 545,
+  "purpose": "Qualify patched certificate path validation, provider initialization and provider consistency across HTTP and QUIC. No results are claimed.",
+  "implementation": {
+    "reqwest": "0.13 rustls-no-provider",
+    "rustls": "0.23 ring feature",
+    "rustls_webpki": "0.103.17",
+    "active_provider": "Ring",
+    "aws_lc_rs_in_active_graph": false,
+    "aws_lc_packages_present_as_optional_lock_dependencies": true,
+    "active_provider_feature_evidence": "Reqwest rustls-no-provider + direct rustls/ring; verify via cargo tree -e features in CI"
+  },
+  "security_scenarios": [
+    {
+      "id": "TLS-001",
+      "name": "distrusted-em-sign-leaf-SPKI",
+      "expected": "Reject",
+      "assert": [
+        "CertDistrusted"
+      ]
+    },
+    {
+      "id": "TLS-002",
+      "name": "distrusted-em-sign-intermediate-SPKI",
+      "expected": "Reject",
+      "assert": [
+        "CertDistrusted"
+      ]
+    },
+    {
+      "id": "TLS-003",
+      "name": "distrusted-em-sign-root-SPKI",
+      "expected": "Reject",
+      "assert": [
+        "CertDistrusted"
+      ]
+    },
+    {
+      "id": "TLS-004",
+      "name": "cross-signed-distrusted-intermediate",
+      "expected": "Reject",
+      "assert": [
+        "issuer-name-does-not-bypass-SPKI-deny-list"
+      ]
+    },
+    {
+      "id": "TLS-005",
+      "name": "valid-alternate-path-avoids-distrusted-key",
+      "expected": "Accept",
+      "assert": [
+        "path-contains-no-distrusted-SPKI"
+      ]
+    },
+    {
+      "id": "TLS-006",
+      "name": "unrelated-unused-intermediate-is-distrusted",
+      "expected": "Accept-valid-path",
+      "assert": [
+        "unused-cert-does-not-poison-path"
+      ]
+    },
+    {
+      "id": "TLS-007",
+      "name": "hostname-mismatch",
+      "expected": "Reject"
+    },
+    {
+      "id": "TLS-008",
+      "name": "expired-leaf",
+      "expected": "Reject"
+    },
+    {
+      "id": "TLS-009",
+      "name": "invalid-EKU",
+      "expected": "Reject"
+    },
+    {
+      "id": "TLS-010",
+      "name": "invalid-signature",
+      "expected": "Reject"
+    },
+    {
+      "id": "TLS-011",
+      "name": "missing-provider-before-reqwest-client",
+      "expected": "Startup-or-client-construction-fails-closed"
+    },
+    {
+      "id": "TLS-012",
+      "name": "Ring-provider-installed-before-client",
+      "expected": "Reqwest-client-builds"
+    },
+    {
+      "id": "TLS-013",
+      "name": "same-process-HTTP-and-QUIC",
+      "expected": "Both-use-Ring-provider"
+    },
+    {
+      "id": "TLS-014",
+      "name": "platform-root-store-Linux-Windows-macOS",
+      "expected": "Platform-verification-tests-pass"
+    }
+  ],
+  "performance": {
+    "concurrency": [
+      1,
+      8,
+      32,
+      128
+    ],
+    "operations_per_run": [
+      1000,
+      10000,
+      100000
+    ],
+    "cases": [
+      "tls13-full-handshake",
+      "tls13-resumed-handshake",
+      "quic-full-connect",
+      "quic-resumed-connect",
+      "reqwest-http2-connect"
+    ],
+    "provider_configs": [
+      "ring-only",
+      "aws-lc-only-comparator"
+    ],
+    "metrics": [
+      "p50_ms",
+      "p95_ms",
+      "p99_ms",
+      "p999_ms",
+      "cpu_us_per_handshake",
+      "peak_rss_bytes",
+      "steady_state_bytes_per_connection",
+      "binary_size_bytes",
+      "cold_start_ms"
+    ]
+  },
+  "provisional_targets_not_results": {
+    "known_distrusted_spki_acceptances": 0,
+    "valid_fixture_false_rejections": 0,
+    "missing_provider_client_constructions": 0,
+    "provider_graphs_with_multiple_crypto_providers": 0,
+    "handshake_p99_regression_vs_baseline_percent": 5,
+    "max_added_memory_per_connection_bytes": 4096
+  },
+  "controls": {
+    "identical_rustls_webpki_version": true,
+    "identical_cipher_suite_policy": true,
+    "identical_root_store": true,
+    "identical_session_resumption_policy": true,
+    "identical_cpu_os_toolchain": true,
+    "record_cpu_microcode_kernel_rustc": true,
+    "preserve_raw_samples": true,
+    "separate_security_correctness_from_performance": true
+  },
+  "notes": [
+    "Ring is selected for graph consistency with Iroh, not asserted to be universally faster or safer than AWS-LC.",
+    "AWS-LC comparator is a separate build configuration and is not part of the production graph.",
+    "No performance claims until exact-head benchmark runs publish raw samples.",
+    "AWS-LC crates remain in Cargo.lock only because optional upstream dependency edges are part of Cargo's lock resolution; their provider features are not selected. Exact-version cargo-vet exemptions are scoped to this optional lock-only status."
+  ]
+}

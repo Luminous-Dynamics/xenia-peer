@@ -27,6 +27,14 @@ use crate::operator_http::{OperatorAuthState, router};
 
 #[tokio::test]
 async fn operator_auth_ceremony_works_over_real_http() {
+    // Reqwest uses rustls-no-provider; install the same Ring provider selected
+    // by the QUIC stack before constructing the live HTTP client.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    assert!(
+        rustls::crypto::CryptoProvider::get_default().is_some(),
+        "the Ring TLS provider must be installed before reqwest::Client::new"
+    );
+
     // --- enroll an operator + stand up the real auth router on a real port ---
     let op = HandshakeManager::new();
     let daemon = SigningKey::generate(&mut rand::thread_rng());

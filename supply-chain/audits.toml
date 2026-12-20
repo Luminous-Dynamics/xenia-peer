@@ -7,6 +7,12 @@ criteria = "safe-to-deploy"
 delta = "0.4.15 -> 0.4.16"
 notes = "Reviewed h2 0.4.15 -> 0.4.16 delta. No new unsafe blocks or ambient filesystem/process capabilities. Reviewed bounded DATA-frame receive budget and release accounting, flow-control release, trailer wakeups, reset handling, WriteZero handling, send-buffer scheduling, trailer validation, stream accounting, HPACK table optimization, and associated regression tests. Security update bounds excessive small DATA-frame bookkeeping."
 
+[[audits.rustls-webpki]]
+who = "tstoltz <tstoltz@luminous-dynamics.local>"
+criteria = "safe-to-deploy"
+delta = "0.103.13 -> 0.103.17"
+notes = "Local version-specific source review for RUSTSEC-2026-0382/CVE-2026-111943. Reviewed upstream rustls/webpki PR #546 (merge commit e981b775c50fe3d7f7802127164673e8043b0523), which adds CertDistrusted, an eight-SPKI deny-list and path/trust-anchor rejection checks, with cross-signing and leaf/intermediate/root regression tests. 0.103.17 is within RustSec's patched range. Xenia selects Ring via rustls-no-provider and does not enable the optional aws-lc-rs provider. Review scope and limits: docs/security/audits/rustls-webpki-0.103.17.md; this is a local review, not an independent cryptographic audit."
+
 [[audits.webbrowser]]
 who = "tstoltz <tstoltz@luminous-dynamics.local>"
 criteria = "safe-to-deploy"

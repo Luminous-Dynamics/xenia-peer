@@ -196,12 +196,16 @@ criteria = "safe-to-deploy"
 version = "1.5.1"
 criteria = "safe-to-deploy"
 
+# These exact versions are retained as optional Cargo.lock dependency edges
+# because upstream Rustls/WebPKI manifests declare optional AWS-LC features.
+# Xenia's selected feature graph uses Ring only; the AWS-LC provider features
+# are not enabled. Revisit these exemptions if that feature graph changes.
 [[exemptions.aws-lc-rs]]
-version = "1.17.3"
+version = "1.20.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.aws-lc-sys]]
-version = "0.43.0"
+version = "0.48.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.axum]]
