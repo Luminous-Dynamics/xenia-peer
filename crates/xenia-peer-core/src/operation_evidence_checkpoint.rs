@@ -42,11 +42,9 @@ use crate::operation_evidence_wal::DurableOperationEvidenceJournal;
 /// Stable schema label for operation-evidence WAL checkpoints.
 pub const OPERATION_WAL_CHECKPOINT_SCHEMA: &str = "xenia-operation-wal-checkpoint-v1";
 /// Stable schema label for operation-evidence WAL consistency proofs.
-pub const OPERATION_WAL_CONSISTENCY_PROOF_SCHEMA: &str =
-    "xenia-operation-wal-consistency-proof-v1";
+pub const OPERATION_WAL_CONSISTENCY_PROOF_SCHEMA: &str = "xenia-operation-wal-consistency-proof-v1";
 /// Stable schema label for operation-evidence WAL witness bundles.
-pub const OPERATION_WAL_WITNESS_BUNDLE_SCHEMA: &str =
-    "xenia-operation-wal-witness-bundle-v1";
+pub const OPERATION_WAL_WITNESS_BUNDLE_SCHEMA: &str = "xenia-operation-wal-witness-bundle-v1";
 /// Maximum distinct independent witnesses accepted in one bundle.
 pub const MAX_OPERATION_WAL_WITNESSES: usize = 64;
 /// Maximum nodes in one Merkle proof for the bounded WAL size.
@@ -210,7 +208,10 @@ pub fn operation_wal_consistency_path(
     if old_size == 0 || old_size == new_size {
         return Ok(Vec::new());
     }
-    let leaf_hashes = record_hashes.iter().map(operation_wal_merkle_leaf).collect::<Vec<_>>();
+    let leaf_hashes = record_hashes
+        .iter()
+        .map(operation_wal_merkle_leaf)
+        .collect::<Vec<_>>();
     let old_size = usize::try_from(old_size)
         .map_err(|_| OperationJournalCheckpointError::InvalidConsistencyProof)?;
     let mut proof = Vec::new();
@@ -365,7 +366,10 @@ impl OperationJournalCheckpoint {
             return Err(OperationJournalCheckpointError::JournalHeadMismatch);
         }
         let merkle_root = operation_wal_merkle_root(record_hashes);
-        let leaf_hashes = record_hashes.iter().map(operation_wal_merkle_leaf).collect::<Vec<_>>();
+        let leaf_hashes = record_hashes
+            .iter()
+            .map(operation_wal_merkle_leaf)
+            .collect::<Vec<_>>();
         let head_inclusion_proof = if record_hashes.is_empty() {
             Vec::new()
         } else {
@@ -464,10 +468,7 @@ impl OperationJournalCheckpoint {
         if let Some(maximum_age) = policy.max_age_secs {
             let age = now_unix_secs.saturating_sub(self.timestamp_unix_secs);
             if age > maximum_age {
-                return Err(OperationJournalCheckpointError::CheckpointTooOld {
-                    age,
-                    maximum_age,
-                });
+                return Err(OperationJournalCheckpointError::CheckpointTooOld { age, maximum_age });
             }
         }
         Ok(())
@@ -537,9 +538,11 @@ impl OperationJournalConsistencyProof {
         trusted_host_public_key: &[u8; 32],
     ) -> Result<(), OperationJournalCheckpointError> {
         if self.schema != OPERATION_WAL_CONSISTENCY_PROOF_SCHEMA {
-            return Err(OperationJournalCheckpointError::UnsupportedConsistencyProofSchema {
-                schema: self.schema.clone(),
-            });
+            return Err(
+                OperationJournalCheckpointError::UnsupportedConsistencyProofSchema {
+                    schema: self.schema.clone(),
+                },
+            );
         }
         if self.previous_sequence != previous.journal_sequence
             || self.candidate_sequence != candidate.journal_sequence
@@ -577,7 +580,10 @@ fn verify_checkpoint_monotonic(
     if candidate.journal_sequence < previous.journal_sequence {
         return Err(OperationJournalCheckpointError::JournalSequenceRegressed);
     }
-    match (previous.last_operation_sequence, candidate.last_operation_sequence) {
+    match (
+        previous.last_operation_sequence,
+        candidate.last_operation_sequence,
+    ) {
         (Some(old), Some(new)) if new < old => {
             return Err(OperationJournalCheckpointError::OperationSequenceRegressed);
         }
@@ -735,11 +741,17 @@ impl OperationJournalWitnessBundle {
         if witness_public_key == self.checkpoint.host_public_key {
             return Err(OperationJournalCheckpointError::WitnessKeyEqualsHostKey);
         }
-        if self.witnesses.iter().any(|w| w.witness_public_key == witness_public_key) {
+        if self
+            .witnesses
+            .iter()
+            .any(|w| w.witness_public_key == witness_public_key)
+        {
             return Err(OperationJournalCheckpointError::DuplicateWitness);
         }
         let candidate_fingerprint = self.checkpoint.fingerprint()?;
-        let previous_fingerprint = self.previous_checkpoint.as_ref()
+        let previous_fingerprint = self
+            .previous_checkpoint
+            .as_ref()
             .map(OperationJournalCheckpoint::fingerprint)
             .transpose()?;
         let message = operation_journal_witness_message(
@@ -770,9 +782,11 @@ impl OperationJournalWitnessBundle {
             return Err(OperationJournalCheckpointError::ZeroWitnessQuorum);
         }
         if self.schema != OPERATION_WAL_WITNESS_BUNDLE_SCHEMA {
-            return Err(OperationJournalCheckpointError::UnsupportedWitnessBundleSchema {
-                schema: self.schema.clone(),
-            });
+            return Err(
+                OperationJournalCheckpointError::UnsupportedWitnessBundleSchema {
+                    schema: self.schema.clone(),
+                },
+            );
         }
         if self.witnesses.len() > MAX_OPERATION_WAL_WITNESSES {
             return Err(OperationJournalCheckpointError::TooManyWitnesses {
@@ -786,9 +800,14 @@ impl OperationJournalWitnessBundle {
             _ => return Err(OperationJournalCheckpointError::PreviousCheckpointMismatch),
         }
         self.verify_transition(trusted_host_public_key)?;
-        let trusted = trusted_witness_keys.iter().copied().collect::<BTreeSet<_>>();
+        let trusted = trusted_witness_keys
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>();
         let candidate_fingerprint = self.checkpoint.fingerprint()?;
-        let previous_fingerprint = self.previous_checkpoint.as_ref()
+        let previous_fingerprint = self
+            .previous_checkpoint
+            .as_ref()
             .map(OperationJournalCheckpoint::fingerprint)
             .transpose()?;
         let mut seen = BTreeSet::new();
@@ -885,7 +904,9 @@ pub enum OperationJournalCheckpointError {
     #[error("cannot checkpoint a poisoned operation WAL writer")]
     PoisonedJournal,
     /// A checkpoint timestamp is too far in the future.
-    #[error("operation WAL checkpoint timestamp {checkpoint} exceeds now {now} plus skew {maximum_skew}")]
+    #[error(
+        "operation WAL checkpoint timestamp {checkpoint} exceeds now {now} plus skew {maximum_skew}"
+    )]
     CheckpointFromFuture {
         /// Signed checkpoint timestamp.
         checkpoint: u64,
@@ -1039,7 +1060,10 @@ mod tests {
         let head_inclusion_proof = if records.is_empty() {
             Vec::new()
         } else {
-            let leaves = records.iter().map(operation_wal_merkle_leaf).collect::<Vec<_>>();
+            let leaves = records
+                .iter()
+                .map(operation_wal_merkle_leaf)
+                .collect::<Vec<_>>();
             merkle_inclusion_path(&leaves, leaves.len() - 1).unwrap()
         };
         let last_operation_sequence = if records.is_empty() {
@@ -1082,7 +1106,10 @@ mod tests {
         assert_ne!(first_root, operation_wal_empty_merkle_root());
         let mut changed = records.clone();
         changed[3][0] ^= 1;
-        assert_ne!(operation_wal_merkle_root(&records), operation_wal_merkle_root(&changed));
+        assert_ne!(
+            operation_wal_merkle_root(&records),
+            operation_wal_merkle_root(&changed)
+        );
     }
 
     #[test]
@@ -1127,15 +1154,25 @@ mod tests {
         let old_root = operation_wal_merkle_root(&records[..13]);
         let new_root = operation_wal_merkle_root(&records);
         let proof = operation_wal_consistency_path(&records, 13).unwrap();
-        assert!(!verify_operation_wal_consistency_path(12, 37, &old_root, &new_root, &proof));
-        assert!(!verify_operation_wal_consistency_path(13, 36, &old_root, &new_root, &proof));
-        assert!(!verify_operation_wal_consistency_path(13, 37, &old_root, &[99; 32], &proof));
+        assert!(!verify_operation_wal_consistency_path(
+            12, 37, &old_root, &new_root, &proof
+        ));
+        assert!(!verify_operation_wal_consistency_path(
+            13, 36, &old_root, &new_root, &proof
+        ));
+        assert!(!verify_operation_wal_consistency_path(
+            13, 37, &old_root, &[99; 32], &proof
+        ));
         let mut truncated = proof.clone();
         truncated.pop();
-        assert!(!verify_operation_wal_consistency_path(13, 37, &old_root, &new_root, &truncated));
+        assert!(!verify_operation_wal_consistency_path(
+            13, 37, &old_root, &new_root, &truncated
+        ));
         let mut extra = proof;
         extra.push([1; 32]);
-        assert!(!verify_operation_wal_consistency_path(13, 37, &old_root, &new_root, &extra));
+        assert!(!verify_operation_wal_consistency_path(
+            13, 37, &old_root, &new_root, &extra
+        ));
     }
 
     #[test]
@@ -1207,13 +1244,19 @@ mod tests {
         .unwrap();
         let witness_a = SigningKey::from_bytes(&[12; 32]);
         let witness_b = SigningKey::from_bytes(&[13; 32]);
-        bundle.sign_with(&witness_a, &host_public_key, 2_101).unwrap();
-        bundle.sign_with(&witness_b, &host_public_key, 2_102).unwrap();
+        bundle
+            .sign_with(&witness_a, &host_public_key, 2_101)
+            .unwrap();
+        bundle
+            .sign_with(&witness_b, &host_public_key, 2_102)
+            .unwrap();
         let trusted = [
             witness_a.verifying_key().to_bytes(),
             witness_b.verifying_key().to_bytes(),
         ];
-        bundle.verify_quorum(Some(&previous), &host_public_key, &trusted, 2).unwrap();
+        bundle
+            .verify_quorum(Some(&previous), &host_public_key, &trusted, 2)
+            .unwrap();
         assert!(matches!(
             bundle.verify_quorum(Some(&previous), &host_public_key, &trusted, 3),
             Err(OperationJournalCheckpointError::WitnessQuorumNotMet {
@@ -1253,7 +1296,10 @@ mod tests {
     fn merkle_inclusion_paths_cover_every_leaf_position() {
         for tree_size in 1..=96 {
             let records = record_hashes(tree_size);
-            let leaves = records.iter().map(operation_wal_merkle_leaf).collect::<Vec<_>>();
+            let leaves = records
+                .iter()
+                .map(operation_wal_merkle_leaf)
+                .collect::<Vec<_>>();
             let root = operation_wal_merkle_root(&records);
             for leaf_index in 0..tree_size {
                 let path = merkle_inclusion_path(&leaves, leaf_index).unwrap();
@@ -1365,13 +1411,8 @@ mod tests {
         let trusted_host = host.verifying_key().to_bytes();
         let records = record_hashes(19);
         let initial = checkpoint(&records, [7; 32], 222, &host, 50);
-        let mut bundle = OperationJournalWitnessBundle::new(
-            None,
-            initial,
-            None,
-            &trusted_host,
-        )
-        .unwrap();
+        let mut bundle =
+            OperationJournalWitnessBundle::new(None, initial, None, &trusted_host).unwrap();
         let witness = SigningKey::from_bytes(&[62; 32]);
         bundle.sign_with(&witness, &trusted_host, 51).unwrap();
         bundle
@@ -1389,14 +1430,17 @@ mod tests {
         let host = SigningKey::from_bytes(&[71; 32]);
         let trusted = host.verifying_key().to_bytes();
         let cp = checkpoint(&record_hashes(3), [8; 32], 301, &host, 1_000);
-        assert!(cp.verify_freshness(
-            &trusted,
-            1_010,
-            OperationJournalCheckpointFreshnessPolicy {
-                max_age_secs: Some(20),
-                max_future_skew_secs: 2,
-            },
-        ).is_ok());
+        assert!(
+            cp.verify_freshness(
+                &trusted,
+                1_010,
+                OperationJournalCheckpointFreshnessPolicy {
+                    max_age_secs: Some(20),
+                    max_future_skew_secs: 2,
+                },
+            )
+            .is_ok()
+        );
         assert!(matches!(
             cp.verify_freshness(
                 &trusted,
@@ -1426,12 +1470,8 @@ mod tests {
         let host = SigningKey::from_bytes(&[81; 32]);
         let host_public_key = host.verifying_key().to_bytes();
         let initial = checkpoint(&record_hashes(5), [9; 32], 401, &host, 100);
-        let mut bundle = OperationJournalWitnessBundle::new(
-            None,
-            initial,
-            None,
-            &host_public_key,
-        ).unwrap();
+        let mut bundle =
+            OperationJournalWitnessBundle::new(None, initial, None, &host_public_key).unwrap();
         assert_eq!(
             bundle.sign_with(&host, &host_public_key, 101),
             Err(OperationJournalCheckpointError::WitnessKeyEqualsHostKey)
@@ -1447,11 +1487,22 @@ mod tests {
         let nonempty = checkpoint(&records, [10; 32], 501, &host, 101);
         let proof = operation_wal_consistency_path(&records, 0).unwrap();
         assert!(proof.is_empty());
-        verify_operation_journal_checkpoint_extension(&empty, &nonempty, &proof, &trusted)
-            .unwrap();
+        verify_operation_journal_checkpoint_extension(&empty, &nonempty, &proof, &trusted).unwrap();
         let empty_root = operation_wal_empty_merkle_root();
-        assert!(verify_operation_wal_consistency_path(0, 0, &empty_root, &empty_root, &[]));
-        assert!(!verify_operation_wal_consistency_path(0, 0, &empty_root, &[17; 32], &[]));
+        assert!(verify_operation_wal_consistency_path(
+            0,
+            0,
+            &empty_root,
+            &empty_root,
+            &[]
+        ));
+        assert!(!verify_operation_wal_consistency_path(
+            0,
+            0,
+            &empty_root,
+            &[17; 32],
+            &[]
+        ));
     }
 
     #[test]
@@ -1460,13 +1511,8 @@ mod tests {
         let host_public_key = host.verifying_key().to_bytes();
         let witness = SigningKey::from_bytes(&[102; 32]);
         let initial = checkpoint(&record_hashes(7), [11; 32], 601, &host, 2_000);
-        let mut bundle = OperationJournalWitnessBundle::new(
-            None,
-            initial,
-            None,
-            &host_public_key,
-        )
-        .unwrap();
+        let mut bundle =
+            OperationJournalWitnessBundle::new(None, initial, None, &host_public_key).unwrap();
         bundle.sign_with(&witness, &host_public_key, 2_001).unwrap();
         let trusted_witness = [witness.verifying_key().to_bytes()];
         let policy = OperationJournalCheckpointFreshnessPolicy {
@@ -1503,13 +1549,8 @@ mod tests {
         let witness = SigningKey::from_bytes(&[112; 32]);
         let untrusted_witness = SigningKey::from_bytes(&[113; 32]);
         let initial = checkpoint(&record_hashes(4), [12; 32], 701, &host, 3_000);
-        let mut bundle = OperationJournalWitnessBundle::new(
-            None,
-            initial,
-            None,
-            &host_public_key,
-        )
-        .unwrap();
+        let mut bundle =
+            OperationJournalWitnessBundle::new(None, initial, None, &host_public_key).unwrap();
         bundle.sign_with(&witness, &host_public_key, 3_001).unwrap();
         let trusted = [witness.verifying_key().to_bytes()];
         let duplicate = bundle.witnesses[0].clone();
@@ -1540,13 +1581,8 @@ mod tests {
         let host_public_key = host.verifying_key().to_bytes();
         let witness = SigningKey::from_bytes(&[122; 32]);
         let initial = checkpoint(&record_hashes(6), [13; 32], 801, &host, 4_000);
-        let mut bundle = OperationJournalWitnessBundle::new(
-            None,
-            initial,
-            None,
-            &host_public_key,
-        )
-        .unwrap();
+        let mut bundle =
+            OperationJournalWitnessBundle::new(None, initial, None, &host_public_key).unwrap();
         bundle.sign_with(&witness, &host_public_key, 4_100).unwrap();
         assert_eq!(
             bundle.verify_quorum_with_freshness(
@@ -1563,7 +1599,6 @@ mod tests {
             Err(OperationJournalCheckpointError::WitnessFromFuture)
         );
     }
-
 
     #[test]
     fn maximum_wal_size_keeps_consistency_proofs_within_the_bound() {
@@ -1582,5 +1617,4 @@ mod tests {
             &proof,
         ));
     }
-
 }
