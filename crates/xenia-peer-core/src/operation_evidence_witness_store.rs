@@ -965,9 +965,9 @@ mod tests {
                 .commit_checkpoint(candidate.clone(), Some(proof))
                 .unwrap_or_else(|error| panic!("honest successor commit failed: {error:?}"))
         };
-        let honest_a_receipt = commit_honest(honest_a, &candidate_a, &proof_a);
-        let honest_b_receipt = commit_honest(honest_b, &candidate_a, &proof_a);
-        let honest_c_receipt = commit_honest(honest_c, &candidate_b, &proof_b);
+        let honest_a_receipt = commit_honest(&honest_a, &candidate_a, &proof_a);
+        let honest_b_receipt = commit_honest(&honest_b, &candidate_a, &proof_a);
+        let honest_c_receipt = commit_honest(&honest_c, &candidate_b, &proof_b);
 
         let make_byzantine_receipt =
             |candidate: &OperationJournalCheckpoint,
@@ -1006,8 +1006,8 @@ mod tests {
                     signature: signer.sign(&message).to_bytes(),
                 }
             };
-        let byzantine_a = make_byzantine_receipt(&candidate_a, &previous, byzantine);
-        let byzantine_b = make_byzantine_receipt(&candidate_b, &previous, byzantine);
+        let byzantine_a = make_byzantine_receipt(&candidate_a, &previous, &byzantine);
+        let byzantine_b = make_byzantine_receipt(&candidate_b, &previous, &byzantine);
         let policy = OperationJournalWitnessQuorumPolicy::new(4, 1, 3)
             .unwrap_or_else(|error| panic!("quorum policy invalid: {error:?}"));
         let host_public_key = host.verifying_key().to_bytes();
