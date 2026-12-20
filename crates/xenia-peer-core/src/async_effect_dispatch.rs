@@ -1573,6 +1573,85 @@ mod tests {
     }
 
     #[test]
+    fn unknown_outcome_fences_already_prepared_dispatch_permits() {
+        let gate = gate();
+        let first = gate
+            .prepare_after_admission(request(50))
+            .unwrap_or_else(|error| panic!("first prepare failed: {error:?}"));
+        let second = gate
+            .prepare_after_admission(request(51))
+            .unwrap_or_else(|error| panic!("second prepare failed: {error:?}"));
+
+        drop(
+            gate.begin_dispatch(first)
+                .unwrap_or_else(|error| panic!("first dispatch failed: {error:?}")),
+        );
+        assert_eq!(
+            gate.begin_dispatch(second).err(),
+            Some(DispatchGateError::UnknownOutcomeOutstanding)
+        );
+        let snapshot = gate
+            .snapshot()
+            .unwrap_or_else(|error| panic!("snapshot failed: {error:?}"));
+        assert_eq!(snapshot.prepared_operations, 0);
+        assert_eq!(snapshot.in_flight_operations, 0);
+        assert_eq!(snapshot.unknown_operations, 1);
+        assert_eq!(snapshot.operation_count, 1);
+    }
+
+    #[test]
+    fn operation_sequence_zero_is_reserved() {
+        let mut zero = request(1);
+        zero.operation_sequence = 0;
+        zero.operation_id = derive_dispatch_operation_id(
+            zero.session_fingerprint,
+            zero.authority_epoch,
+            zero.lane,
+            zero.direction,
+            zero.operation_sequence,
+            zero.context_digest,
+        );
+        assert_eq!(
+            gate().prepare_after_admission(zero).err(),
+            Some(DispatchGateError::ZeroOperationSequence)
+        );
+    }
+
+    #[test]
+    fn restore_rejects_same_sequence_with_different_operation_context() {
+        let unknown = request(41);
+        let mut duplicate_sequence = request(42);
+        duplicate_sequence.operation_sequence = unknown.operation_sequence;
+        duplicate_sequence.context_digest = [201; 32];
+        duplicate_sequence.operation_id = derive_dispatch_operation_id(
+            duplicate_sequence.session_fingerprint,
+            duplicate_sequence.authority_epoch,
+            duplicate_sequence.lane,
+            duplicate_sequence.direction,
+            duplicate_sequence.operation_sequence,
+            duplicate_sequence.context_digest,
+        );
+        assert_eq!(
+            TransportDispatchGate::restore(
+                [1; 32],
+                7,
+                DispatchRecoveryState {
+                    last_admitted_sequence: Some(42),
+                    unresolved_unknowns: vec![RecoveredUnknownDispatch {
+                        request: unknown,
+                        evidence_digest: [40; 32],
+                    }],
+                    unattempted: vec![RecoveredUnattemptedDispatch {
+                        request: duplicate_sequence,
+                    }],
+                },
+            )
+            .err(),
+            Some(DispatchGateError::InvalidRecoveryState)
+        );
+    }
+
+    #[test]
     fn revoke_and_begin_dispatch_have_one_linearization_winner() {
         use std::sync::Barrier;
         use std::thread;
