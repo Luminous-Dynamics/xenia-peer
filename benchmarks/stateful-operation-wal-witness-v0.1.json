@@ -20,45 +20,192 @@
     "witness_key_differs_from_host_key": true,
     "duplicate_witness_keys_do_not_increase_quorum": true,
     "quorum_requires_honest_intersection": true,
-    "checkpoint_and_receipt_freshness_are_explicit": true
+    "checkpoint_and_receipt_freshness_are_explicit": true,
+    "same_head_renewal_requires_identical_wal_head_and_later_timestamp": true,
+    "same_head_renewal_does_not_invent_wal_event": true
   },
   "fault_scenarios": [
-    {"id":"STW-001","name":"first-use-empty-genesis","expected":"GenerationOneStored"},
-    {"id":"STW-002","name":"first-use-nonempty-checkpoint","expected":"Rejected"},
-    {"id":"STW-003","name":"first-use-nonempty-checkpoint-with-valid-host-signature","expected":"Rejected"},
-    {"id":"STW-004","name":"successor-without-consistency-proof","expected":"Rejected"},
-    {"id":"STW-005","name":"candidate-from-wrong-predecessor","expected":"Rejected"},
-    {"id":"STW-006","name":"candidate-replays-exact-current-head","expected":"OriginalReceiptReturned"},
-    {"id":"STW-007","name":"candidate-is-different-successor-of-retained-predecessor","expected":"Rejected"},
-    {"id":"STW-008","name":"two-concurrent-successors-of-same-predecessor","expected":"ExactlyOneCommit"},
-    {"id":"STW-009","name":"two-concurrent-identical-candidates","expected":"OneCommitOneIdempotentReceipt"},
-    {"id":"STW-010","name":"store-cas-generation-conflict","expected":"FailClosed"},
-    {"id":"STW-011","name":"store-returns-different-durable-state","expected":"Rejected"},
-    {"id":"STW-012","name":"witness-store-unavailable","expected":"FailClosedNoSignature"},
-    {"id":"STW-013","name":"crash-before-cas","expected":"NoReceiptExposed"},
-    {"id":"STW-014","name":"crash-after-cas-before-response","expected":"RetryReturnsSameReceipt"},
-    {"id":"STW-015","name":"witness-process-restart","expected":"RetainedGenerationAndCheckpointRecovered"},
-    {"id":"STW-016","name":"host-key-equals-witness-key","expected":"Rejected"},
-    {"id":"STW-017","name":"duplicate-witness-key-in-committee","expected":"Rejected"},
-    {"id":"STW-018","name":"duplicate-receipt-in-quorum","expected":"Rejected"},
-    {"id":"STW-019","name":"untrusted-witness-receipt","expected":"Rejected"},
-    {"id":"STW-020","name":"quorum-too-small-for-honest-intersection","expected":"PolicyRejected"},
-    {"id":"STW-021","name":"one-byzantine-witness-double-signs-two-forks","expected":"AtMostOneThreeOfFourQuorum"},
-    {"id":"STW-022","name":"receipt-from-old-predecessor","expected":"Rejected"},
-    {"id":"STW-023","name":"witness-clock-regresses","expected":"FailClosed"},
-    {"id":"STW-024","name":"host-checkpoint-timestamp-in-future","expected":"Rejected"},
-    {"id":"STW-025","name":"witness-receipt-from-future","expected":"RejectedByFreshnessVerifier"},
-    {"id":"STW-026","name":"witness-receipt-too-old","expected":"RejectedByFreshnessVerifier"},
-    {"id":"STW-027","name":"witness-store-snapshot-rollback","expected":"OutOfScopeUnlessStoreProvidesAntiRollback"},
-    {"id":"STW-028","name":"network-partition-below-quorum","expected":"UnavailableFailClosed"},
-    {"id":"STW-029","name":"network-partition-with-quorum","expected":"OnlyQuorumTransitionAccepted"},
-    {"id":"STW-030","name":"host-restarts-after-unanchored-suffix","expected":"NoAutomaticPromotion"}
+    {
+      "id": "STW-001",
+      "name": "first-use-empty-genesis",
+      "expected": "GenerationOneStored"
+    },
+    {
+      "id": "STW-002",
+      "name": "first-use-nonempty-checkpoint",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-003",
+      "name": "first-use-nonempty-checkpoint-with-valid-host-signature",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-004",
+      "name": "successor-without-consistency-proof",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-005",
+      "name": "candidate-from-wrong-predecessor",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-006",
+      "name": "candidate-replays-exact-current-head",
+      "expected": "OriginalReceiptReturned"
+    },
+    {
+      "id": "STW-007",
+      "name": "candidate-is-different-successor-of-retained-predecessor",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-008",
+      "name": "two-concurrent-successors-of-same-predecessor",
+      "expected": "ExactlyOneCommit"
+    },
+    {
+      "id": "STW-009",
+      "name": "two-concurrent-identical-candidates",
+      "expected": "OneCommitOneIdempotentReceipt"
+    },
+    {
+      "id": "STW-010",
+      "name": "store-cas-generation-conflict",
+      "expected": "FailClosed"
+    },
+    {
+      "id": "STW-011",
+      "name": "store-returns-different-durable-state",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-012",
+      "name": "witness-store-unavailable",
+      "expected": "FailClosedNoSignature"
+    },
+    {
+      "id": "STW-013",
+      "name": "crash-before-cas",
+      "expected": "NoReceiptExposed"
+    },
+    {
+      "id": "STW-014",
+      "name": "crash-after-cas-before-response",
+      "expected": "RetryReturnsSameReceipt"
+    },
+    {
+      "id": "STW-015",
+      "name": "witness-process-restart",
+      "expected": "RetainedGenerationAndCheckpointRecovered"
+    },
+    {
+      "id": "STW-016",
+      "name": "host-key-equals-witness-key",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-017",
+      "name": "duplicate-witness-key-in-committee",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-018",
+      "name": "duplicate-receipt-in-quorum",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-019",
+      "name": "untrusted-witness-receipt",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-020",
+      "name": "quorum-too-small-for-honest-intersection",
+      "expected": "PolicyRejected"
+    },
+    {
+      "id": "STW-021",
+      "name": "one-byzantine-witness-double-signs-two-forks",
+      "expected": "AtMostOneThreeOfFourQuorum"
+    },
+    {
+      "id": "STW-022",
+      "name": "receipt-from-old-predecessor",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-023",
+      "name": "witness-clock-regresses",
+      "expected": "FailClosed"
+    },
+    {
+      "id": "STW-024",
+      "name": "host-checkpoint-timestamp-in-future",
+      "expected": "Rejected"
+    },
+    {
+      "id": "STW-025",
+      "name": "witness-receipt-from-future",
+      "expected": "RejectedByFreshnessVerifier"
+    },
+    {
+      "id": "STW-026",
+      "name": "witness-receipt-too-old",
+      "expected": "RejectedByFreshnessVerifier"
+    },
+    {
+      "id": "STW-027",
+      "name": "witness-store-snapshot-rollback",
+      "expected": "OutOfScopeUnlessStoreProvidesAntiRollback"
+    },
+    {
+      "id": "STW-028",
+      "name": "network-partition-below-quorum",
+      "expected": "UnavailableFailClosed"
+    },
+    {
+      "id": "STW-029",
+      "name": "network-partition-with-quorum",
+      "expected": "OnlyQuorumTransitionAccepted"
+    },
+    {
+      "id": "STW-030",
+      "name": "host-restarts-after-unanchored-suffix",
+      "expected": "NoAutomaticPromotion"
+    },
+    {
+      "id": "STW-031",
+      "name": "same-head-checkpoint-timestamp-renewal",
+      "expected": "WitnessGenerationAdvancesHeadRemainsIdentical"
+    }
   ],
   "committee_matrix": [
-    {"n":4,"f":1,"q":3,"minimum_honest_intersection":1},
-    {"n":7,"f":2,"q":5,"minimum_honest_intersection":1},
-    {"n":10,"f":3,"q":7,"minimum_honest_intersection":1},
-    {"n":16,"f":5,"q":11,"minimum_honest_intersection":1}
+    {
+      "n": 4,
+      "f": 1,
+      "q": 3,
+      "minimum_honest_intersection": 1
+    },
+    {
+      "n": 7,
+      "f": 2,
+      "q": 5,
+      "minimum_honest_intersection": 1
+    },
+    {
+      "n": 10,
+      "f": 3,
+      "q": 7,
+      "minimum_honest_intersection": 1
+    },
+    {
+      "n": 16,
+      "f": 5,
+      "q": 11,
+      "minimum_honest_intersection": 1
+    }
   ],
   "storage_profiles": [
     "in-memory-test-only",
@@ -68,10 +215,29 @@
     "cross-region-witness-cluster"
   ],
   "performance_matrix": {
-    "committee_sizes": [4,7,10,16],
-    "concurrency_levels": [1,8,32,128],
-    "successor_counts": [1000,10000,100000],
-    "network_profiles": ["same-process","same-region-1ms","cross-region-40ms","partition-loss"],
+    "committee_sizes": [
+      4,
+      7,
+      10,
+      16
+    ],
+    "concurrency_levels": [
+      1,
+      8,
+      32,
+      128
+    ],
+    "successor_counts": [
+      1000,
+      10000,
+      100000
+    ],
+    "network_profiles": [
+      "same-process",
+      "same-region-1ms",
+      "cross-region-40ms",
+      "partition-loss"
+    ],
     "baselines": [
       "stateless-ed25519-signature-only",
       "stateful-load-verify-sign-cas",
