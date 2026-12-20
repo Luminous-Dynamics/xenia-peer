@@ -935,6 +935,122 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn one_byzantine_double_signer_cannot_create_two_three_of_four_quorums() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let host = SigningKey::from_bytes(&[70; 32]);
+        let byzantine = SigningKey::from_bytes(&[71; 32]);
+        let honest_a = SigningKey::from_bytes(&[72; 32]);
+        let honest_b = SigningKey::from_bytes(&[73; 32]);
+        let honest_c = SigningKey::from_bytes(&[74; 32]);
+        let keys = [&byzantine, &honest_a, &honest_b, &honest_c];
+        let trusted = keys
+            .iter()
+            .map(|key| key.verifying_key().to_bytes())
+            .collect::<Vec<_>>();
+        let previous = genesis(&host);
+        let (candidate_a, proof_a) = successor(&host, &previous, [81; 32], 110);
+        let (candidate_b, proof_b) = successor(&host, &previous, [82; 32], 111);
+
+        let commit_honest = |signer: &SigningKey,
+                             candidate: &OperationJournalCheckpoint,
+                             proof: &OperationJournalConsistencyProof| {
+            let witness = witness(MemoryWitnessStore::default(), &host, signer);
+            witness
+                .commit_checkpoint(previous.clone(), None)
+                .unwrap_or_else(|error| panic!("genesis commit failed: {error:?}"));
+            witness
+                .commit_checkpoint(candidate.clone(), Some(proof))
+                .unwrap_or_else(|error| panic!("honest successor commit failed: {error:?}"))
+        };
+        let honest_a_receipt = commit_honest(honest_a, &candidate_a, &proof_a);
+        let honest_b_receipt = commit_honest(honest_b, &candidate_a, &proof_a);
+        let honest_c_receipt = commit_honest(honest_c, &candidate_b, &proof_b);
+
+        let make_byzantine_receipt =
+            |candidate: &OperationJournalCheckpoint,
+             previous: &OperationJournalCheckpoint,
+             signer: &SigningKey| {
+                let session = candidate.session_fingerprint;
+                let generation = 2;
+                let previous_fingerprint = Some(
+                    previous
+                        .fingerprint()
+                        .unwrap_or_else(|error| panic!("previous fingerprint failed: {error:?}")),
+                );
+                let checkpoint_fingerprint = candidate
+                    .fingerprint()
+                    .unwrap_or_else(|error| panic!("candidate fingerprint failed: {error:?}"));
+                let witness_public_key = signer.verifying_key().to_bytes();
+                let timestamp_unix_secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_else(|error| panic!("system clock failed: {error:?}"))
+                    .as_secs();
+                let message = stateful_operation_witness_message(
+                    &session,
+                    generation,
+                    previous_fingerprint.as_ref(),
+                    &checkpoint_fingerprint,
+                    &witness_public_key,
+                    timestamp_unix_secs,
+                );
+                StatefulOperationWitnessReceipt {
+                    session_fingerprint: session,
+                    generation,
+                    previous_checkpoint_fingerprint: previous_fingerprint,
+                    checkpoint_fingerprint,
+                    witness_public_key,
+                    timestamp_unix_secs,
+                    signature: signer.sign(&message).to_bytes(),
+                }
+            };
+        let byzantine_a = make_byzantine_receipt(&candidate_a, &previous, byzantine);
+        let byzantine_b = make_byzantine_receipt(&candidate_b, &previous, byzantine);
+        let policy = OperationJournalWitnessQuorumPolicy::new(4, 1, 3)
+            .unwrap_or_else(|error| panic!("quorum policy invalid: {error:?}"));
+        let host_public_key = host.verifying_key().to_bytes();
+
+        let quorum_a = [
+            byzantine_a.clone(),
+            honest_a_receipt,
+            honest_b_receipt,
+        ];
+        assert!(
+            verify_operation_journal_witness_quorum(
+                Some(&previous),
+                &candidate_a,
+                Some(&proof_a),
+                &host_public_key,
+                &trusted,
+                policy,
+                &quorum_a,
+            )
+            .is_ok()
+        );
+
+        // The only identity willing to sign both forks is Byzantine. The
+        // honest witness that saw A refuses B; the third honest witness saw
+        // B but cannot complete a quorum without another honest intersection.
+        let quorum_b = [byzantine_b, honest_c_receipt];
+        assert_eq!(
+            verify_operation_journal_witness_quorum(
+                Some(&previous),
+                &candidate_b,
+                Some(&proof_b),
+                &host_public_key,
+                &trusted,
+                policy,
+                &quorum_b,
+            ),
+            Err(StatefulOperationWitnessError::QuorumNotMet {
+                verified: 2,
+                required: 3,
+            })
+        );
+    }
+
     #[test]
     fn forged_receipt_and_wrong_predecessor_are_rejected() {
         let host = SigningKey::from_bytes(&[8; 32]);
