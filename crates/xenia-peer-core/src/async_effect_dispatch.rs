@@ -77,6 +77,8 @@ pub struct DispatchRequest {
     pub context_digest: [u8; 32],
     /// Current authority/rekey epoch independently checked by the caller.
     pub authority_epoch: u64,
+    /// Exact immutable admission snapshot returned by the verified WAL capability.
+    pub(crate) admission_snapshot: OperationSnapshot,
     /// Private identity of the exact open WAL writer that issued this request.
     pub(crate) journal_instance_id: [u8; 16],
 }
@@ -560,6 +562,7 @@ pub enum DurableDispatchCancelError {
     Journal(crate::operation_evidence_wal::DurableOperationJournalError),
 }
 
+/// Failure to cross the durable Attempted barrier and local dispatch gate.
 #[derive(Debug)]
 pub enum DurableDispatchStartError {
     /// The not-committed record must be ordered after the Attempted record.
@@ -1033,15 +1036,9 @@ impl TransportDispatchGate {
             DispatchDirection::ViewerToHost => EvidenceDirection::ViewerToHost,
         };
         let operation_id = request.operation_id;
-        if let Err(journal_error) = journal.validate_dispatch_binding(
-            operation_id,
-            request.operation_sequence,
-            request.session_fingerprint,
-            request.lane,
-            evidence_direction,
-            request.authority_epoch,
-            request.context_digest,
-        ) {
+        if let Err(journal_error) =
+            journal.validate_dispatch_binding(&request.admission_snapshot)
+        {
             // A binding rejection before Attempted cannot invoke an effect.
             // Release the consumed capability only when the exact writer is
             // healthy and the operation remains Admitted.
@@ -1427,10 +1424,12 @@ fn dispatch_request_from_snapshot(
         direction,
         context_digest: snapshot.context.digest(),
         authority_epoch,
+        admission_snapshot: snapshot,
         journal_instance_id,
     })
 }
 
+#[cfg(test)]
 fn dispatch_permission_tag(permission: M1Permission) -> u8 {
     match permission {
         M1Permission::StreamFrame => 1,
