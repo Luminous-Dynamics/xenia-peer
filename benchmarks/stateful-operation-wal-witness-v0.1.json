@@ -179,6 +179,31 @@
       "id": "STW-031",
       "name": "same-head-checkpoint-timestamp-renewal",
       "expected": "WitnessGenerationAdvancesHeadRemainsIdentical"
+    },
+    {
+      "id": "STW-032",
+      "name": "quorum-includes-honest-witness-behind-common-frontier",
+      "expected": "v0.1-reject-until-caught-up-v0.2-may-accept-with-per-witness-proof"
+    },
+    {
+      "id": "STW-033",
+      "name": "per-witness-predecessors-extend-same-candidate",
+      "expected": "v0.2-verify-each-witness-chain-independently"
+    },
+    {
+      "id": "STW-034",
+      "name": "quorum-anchored-attempt-checkpoints-wrong-operation",
+      "expected": "RejectCapability"
+    },
+    {
+      "id": "STW-035",
+      "name": "quorum-anchored-attempt-event-not-in-checkpoint-prefix",
+      "expected": "RejectCapability"
+    },
+    {
+      "id": "STW-036",
+      "name": "A3-owner-revocation-wins-after-quorum-anchor",
+      "expected": "OwnerRejectsAtActualCommitLinearizationPoint"
     }
   ],
   "committee_matrix": [
@@ -281,5 +306,13 @@
     "certificate_transparency_rfc9162": "Compare Merkle inclusion/consistency and split-view detection; Xenia adds durable per-witness single-successor CAS and Byzantine quorum intersection.",
     "kafka": "Do not compare as a message broker. Compare only explicit producer/consumer evidence boundaries and exactly-once transaction scope.",
     "postgresql_wal": "Compare durable CAS and restart recovery to documented synchronous durability settings; report acknowledgement and replication mode."
+  },
+  "protocol_limitations": {
+    "v0_1_common_predecessor_required": true,
+    "v0_2_per_witness_predecessor_attestations": "planned_not_implemented",
+    "v0_2_requires_per_witness_consistency_proof": true,
+    "a3_quorum_capability": "planned_not_implemented",
+    "a3_must_bind_exact_attempted_event": true,
+    "quorum_checkpoint_is_not_revocation_lock": true
   }
 }
