@@ -15,6 +15,7 @@
 //! is test-only and is not a production trust anchor.
 
 use std::collections::BTreeSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -221,8 +222,12 @@ impl<S: OperationJournalWitnessStateStore> StatefulOperationJournalWitness<S> {
         &self,
         candidate: OperationJournalCheckpoint,
         consistency_proof: Option<&OperationJournalConsistencyProof>,
-        timestamp_unix_secs: u64,
     ) -> Result<StatefulOperationWitnessReceipt, StatefulOperationWitnessError> {
+        // The witness, not the WAL host, supplies the receipt timestamp.
+        let timestamp_unix_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| StatefulOperationWitnessError::ClockUnavailable)?
+            .as_secs();
         candidate.verify(&self.trusted_host_public_key)?;
         let session = candidate.session_fingerprint;
         let candidate_fingerprint = candidate.fingerprint()?;
@@ -512,6 +517,9 @@ pub enum StatefulOperationWitnessError {
     /// A witness cannot accept a same-height or regressing checkpoint.
     #[error("witness checkpoint sequence must strictly increase")]
     NonIncreasingCheckpoint,
+    /// The witness process could not obtain a trusted local wall-clock time.
+    #[error("witness clock is unavailable")]
+    ClockUnavailable,
     /// Witness signing time regressed relative to its prior receipt.
     #[error("witness timestamp regressed")]
     WitnessTimestampRegressed,
@@ -709,10 +717,10 @@ mod tests {
         let witness = witness(store, &host, &signer);
         let genesis = genesis(&host);
         let first = witness
-            .commit_checkpoint(genesis.clone(), None, 101)
+            .commit_checkpoint(genesis.clone(), None)
             .unwrap_or_else(|error| panic!("genesis commit failed: {error:?}"));
         let retry = witness
-            .commit_checkpoint(genesis, None, 102)
+            .commit_checkpoint(genesis, None)
             .unwrap_or_else(|error| panic!("idempotent retry failed: {error:?}"));
         assert_eq!(first, retry);
         assert_eq!(first.generation, 1);
@@ -727,14 +735,14 @@ mod tests {
         let witness = witness(store, &host, &signer);
         let previous = genesis(&host);
         witness
-            .commit_checkpoint(previous.clone(), None, 101)
+            .commit_checkpoint(previous.clone(), None)
             .unwrap_or_else(|error| panic!("genesis commit failed: {error:?}"));
         let (candidate_a, proof_a) = successor(&host, &previous, [31; 32], 110);
         let (candidate_b, proof_b) = successor(&host, &previous, [32; 32], 111);
         witness
-            .commit_checkpoint(candidate_a.clone(), Some(&proof_a), 112)
+            .commit_checkpoint(candidate_a.clone(), Some(&proof_a))
             .unwrap_or_else(|error| panic!("first successor failed: {error:?}"));
-        assert!(witness.commit_checkpoint(candidate_b, Some(&proof_b), 113).is_err());
+        assert!(witness.commit_checkpoint(candidate_b, Some(&proof_b)).is_err());
         assert_eq!(
             witness
                 .retained_state([7; 32])
@@ -772,7 +780,7 @@ mod tests {
             let store = MemoryWitnessStore::default();
             let witness = witness(store, &host, key);
             witness
-                .commit_checkpoint(previous.clone(), None, 101)
+                .commit_checkpoint(previous.clone(), None)
                 .unwrap_or_else(|error| panic!("genesis witness failed: {error:?}"));
             receipts.push(
                 witness
@@ -789,11 +797,11 @@ mod tests {
             let witness = witness(store, &host, key);
             let _ = genesis_receipt;
             witness
-                .commit_checkpoint(previous.clone(), None, 101)
+                .commit_checkpoint(previous.clone(), None)
                 .unwrap_or_else(|error| panic!("genesis witness failed: {error:?}"));
             next_receipts.push(
                 witness
-                    .commit_checkpoint(candidate.clone(), Some(&proof), 111)
+                    .commit_checkpoint(candidate.clone(), Some(&proof))
                     .unwrap_or_else(|error| panic!("successor witness failed: {error:?}")),
             );
         }
@@ -839,11 +847,11 @@ mod tests {
         let witness = witness(MemoryWitnessStore::default(), &host, &signer);
         let previous = genesis(&host);
         witness
-            .commit_checkpoint(previous.clone(), None, 101)
+            .commit_checkpoint(previous.clone(), None)
             .unwrap_or_else(|error| panic!("genesis commit failed: {error:?}"));
         let (candidate, proof) = successor(&host, &previous, [61; 32], 110);
         let mut receipt = witness
-            .commit_checkpoint(candidate.clone(), Some(&proof), 111)
+            .commit_checkpoint(candidate.clone(), Some(&proof))
             .unwrap_or_else(|error| panic!("successor failed: {error:?}"));
         let trusted_host = host.verifying_key().to_bytes();
         let trusted_witness = signer.verifying_key().to_bytes();
