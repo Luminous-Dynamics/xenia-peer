@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$1"
-if [[ -z "$ROOT" ]]; then
-    ROOT="."
-fi
+ROOT="${1:-.}"
 cd "$ROOT"
 
 LOCK_SNAPSHOT="$(mktemp)"
