@@ -1034,6 +1034,65 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn future_witness_receipts_are_rejected_even_with_valid_signatures() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let host = SigningKey::from_bytes(&[90; 32]);
+        let witness_key = SigningKey::from_bytes(&[91; 32]);
+        let checkpoint = genesis(&host);
+        let session = checkpoint.session_fingerprint;
+        let generation = 1;
+        let checkpoint_fingerprint = checkpoint
+            .fingerprint()
+            .unwrap_or_else(|error| panic!("checkpoint fingerprint failed: {error:?}"));
+        let witness_public_key = witness_key.verifying_key().to_bytes();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_else(|error| panic!("system clock failed: {error:?}"))
+            .as_secs();
+        let timestamp_unix_secs = now.saturating_add(3_600);
+        let message = stateful_operation_witness_message(
+            &session,
+            generation,
+            None,
+            &checkpoint_fingerprint,
+            &witness_public_key,
+            timestamp_unix_secs,
+        );
+        let receipt = StatefulOperationWitnessReceipt {
+            session_fingerprint: session,
+            generation,
+            previous_checkpoint_fingerprint: None,
+            checkpoint_fingerprint,
+            witness_public_key,
+            timestamp_unix_secs,
+            signature: witness_key.sign(&message).to_bytes(),
+        };
+        let trusted_host = host.verifying_key().to_bytes();
+        let trusted_witnesses = [witness_public_key];
+        let policy = OperationJournalWitnessQuorumPolicy::new(1, 0, 1)
+            .unwrap_or_else(|error| panic!("quorum policy invalid: {error:?}"));
+        assert_eq!(
+            verify_operation_journal_witness_quorum_with_freshness(
+                None,
+                &checkpoint,
+                None,
+                &trusted_host,
+                &trusted_witnesses,
+                policy,
+                &[receipt],
+                now,
+                OperationJournalCheckpointFreshnessPolicy {
+                    max_age_secs: None,
+                    max_future_skew_secs: 300,
+                },
+            ),
+            Err(StatefulOperationWitnessError::WitnessTimestampFromFuture)
+        );
+    }
+
     #[test]
     fn forged_receipt_and_wrong_predecessor_are_rejected() {
         let host = SigningKey::from_bytes(&[8; 32]);
