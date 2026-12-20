@@ -33,7 +33,7 @@ The 0.103.17 version is within RustSec's patched range. Its crate checksum is pi
 - rustls-webpki remains at 0.103.17; Xenia does not downgrade below the patched range.
 - The peer app selects reqwest's rustls-no-provider feature and explicitly enables Ring through rustls with default features disabled.
 - Xenia installs the Ring provider before constructing the live HTTP client. Iroh already selects Ring for its QUIC/DNS/relay TLS paths.
-- The optional AWS-LC provider is not part of the resolved Xenia TLS graph in this change. No TLS verification, certificate validation, root-store or hostname-verification checks are disabled.
+- Cargo.lock retains optional AWS-LC dependency entries required by upstream manifests, but the active Xenia feature graph does not enable the AWS-LC provider; Ring is the selected provider. No TLS verification, certificate validation, root-store or hostname-verification checks are disabled.
 - The existing safe-to-deploy exemption for 0.103.13 is retained only as the prior version's baseline for this delta review.
 
 ## Validation still required
