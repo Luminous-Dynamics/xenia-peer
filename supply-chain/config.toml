@@ -201,11 +201,11 @@ criteria = "safe-to-deploy"
 # Xenia's selected feature graph uses Ring only; the AWS-LC provider features
 # are not enabled. Revisit these exemptions if that feature graph changes.
 [[exemptions.aws-lc-rs]]
-version = "1.18.2"
+version = "1.20.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.aws-lc-sys]]
-version = "0.46.0"
+version = "0.48.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.axum]]
