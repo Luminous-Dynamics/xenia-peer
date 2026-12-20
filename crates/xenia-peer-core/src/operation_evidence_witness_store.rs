@@ -737,7 +737,7 @@ mod tests {
     ) -> StatefulOperationJournalWitness<MemoryWitnessStore> {
         StatefulOperationJournalWitness::new(
             store,
-            signer.clone(),
+            (*signer).clone(),
             host.verifying_key().to_bytes(),
         )
         .unwrap_or_else(|error| panic!("witness construction failed: {error:?}"))
