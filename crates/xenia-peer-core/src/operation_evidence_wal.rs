@@ -1338,7 +1338,12 @@ impl DurableOperationEvidenceJournal {
         if !self.anchor_enforcement {
             return Err(DurableOperationJournalError::AnchorEnforcementDisabled);
         }
-        self.ensure_healthy()?;
+        if self.poisoned {
+            return Err(DurableOperationJournalError::Poisoned);
+        }
+        if self.anchor_pending {
+            return Err(DurableOperationJournalError::AnchorCheckpointRequired);
+        }
         self.recover_interrupted_attempts_inner()
     }
 
