@@ -530,15 +530,6 @@ pub fn verify_operation_journal_witness_quorum_with_freshness(
         if receipt.timestamp_unix_secs > maximum_timestamp {
             return Err(StatefulOperationWitnessError::WitnessTimestampFromFuture);
         }
-        if let Some(maximum_age) = freshness.max_age_secs {
-            let age = now_unix_secs.saturating_sub(receipt.timestamp_unix_secs);
-            if age > maximum_age {
-                return Err(StatefulOperationWitnessError::WitnessTimestampTooOld {
-                    age,
-                    maximum_age,
-                });
-            }
-        }
     }
     Ok(verified)
 }
@@ -570,14 +561,6 @@ pub enum StatefulOperationWitnessError {
     /// A witness receipt is too far in the future.
     #[error("witness receipt timestamp exceeds the permitted future skew")]
     WitnessTimestampFromFuture,
-    /// A witness receipt exceeded the configured maximum age.
-    #[error("witness receipt age {age} seconds exceeds maximum {maximum_age}")]
-    WitnessTimestampTooOld {
-        /// Observed age in seconds.
-        age: u64,
-        /// Configured maximum age in seconds.
-        maximum_age: u64,
-    },
     /// Witness signing time regressed relative to its prior receipt.
     #[error("witness timestamp regressed")]
     WitnessTimestampRegressed,
