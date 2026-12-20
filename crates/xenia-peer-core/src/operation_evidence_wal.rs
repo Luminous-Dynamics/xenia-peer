@@ -401,16 +401,39 @@ fn reserved_event_slots_for_state(state: OperationState) -> usize {
 /// trust domain before relying on it for rollback detection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DurableOperationJournalHead {
+    session_fingerprint: [u8; 32],
+    clock_domain: u64,
+    journal_sequence: u64,
+    wal_chain_digest: [u8; 32],
+    last_operation_sequence: Option<u64>,
+}
+
+impl DurableOperationJournalHead {
     /// Authenticated session identity bound to the journal.
-    pub session_fingerprint: [u8; 32],
+    pub fn session_fingerprint(&self) -> [u8; 32] { self.session_fingerprint }
+
     /// Monotonic clock domain used by the operation ledger.
-    pub clock_domain: u64,
+    pub fn clock_domain(&self) -> u64 { self.clock_domain }
+
     /// Current WAL record sequence.
-    pub journal_sequence: u64,
+    pub fn journal_sequence(&self) -> u64 { self.journal_sequence }
+
     /// BLAKE3 hash-chain digest of the current WAL head.
-    pub wal_chain_digest: [u8; 32],
+    pub fn wal_chain_digest(&self) -> [u8; 32] { self.wal_chain_digest }
+
     /// Highest admitted operation sequence recovered from the ledger.
-    pub last_operation_sequence: Option<u64>,
+    pub fn last_operation_sequence(&self) -> Option<u64> { self.last_operation_sequence }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        session_fingerprint: [u8; 32],
+        clock_domain: u64,
+        journal_sequence: u64,
+        wal_chain_digest: [u8; 32],
+        last_operation_sequence: Option<u64>,
+    ) -> Self {
+        Self { session_fingerprint, clock_domain, journal_sequence, wal_chain_digest, last_operation_sequence }
+    }
 }
 
 /// A durable, single-writer operation journal backed by a framed binary WAL.
