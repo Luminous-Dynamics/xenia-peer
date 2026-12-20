@@ -8,7 +8,9 @@
     "rustls": "0.23 ring feature",
     "rustls_webpki": "0.103.17",
     "active_provider": "Ring",
-    "aws_lc_rs_in_active_graph": false
+    "aws_lc_rs_in_active_graph": false,
+    "aws_lc_packages_present_as_optional_lock_dependencies": true,
+    "active_provider_feature_evidence": "Reqwest rustls-no-provider + direct rustls/ring; verify via cargo tree -e features in CI"
   },
   "security_scenarios": [
     {
@@ -156,6 +158,7 @@
   "notes": [
     "Ring is selected for graph consistency with Iroh, not asserted to be universally faster or safer than AWS-LC.",
     "AWS-LC comparator is a separate build configuration and is not part of the production graph.",
-    "No performance claims until exact-head benchmark runs publish raw samples."
+    "No performance claims until exact-head benchmark runs publish raw samples.",
+    "AWS-LC crates remain in Cargo.lock only because optional upstream dependency edges are part of Cargo's lock resolution; their provider features are not selected. Exact-version cargo-vet exemptions are scoped to this optional lock-only status."
   ]
 }
