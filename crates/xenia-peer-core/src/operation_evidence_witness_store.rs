@@ -266,8 +266,7 @@ impl<S: OperationJournalWitnessStateStore> StatefulOperationJournalWitness<S> {
                 )?;
                 if candidate.journal_sequence < previous.checkpoint.journal_sequence
                     || (candidate.journal_sequence == previous.checkpoint.journal_sequence
-                        && candidate.timestamp_unix_secs
-                            <= previous.checkpoint.timestamp_unix_secs)
+                        && candidate.timestamp_unix_secs <= previous.checkpoint.timestamp_unix_secs)
                 {
                     return Err(StatefulOperationWitnessError::NonIncreasingCheckpoint);
                 }
@@ -452,7 +451,10 @@ pub fn verify_operation_journal_witness_quorum(
     if trusted_witness_public_keys.len() != policy.committee_size {
         return Err(StatefulOperationWitnessError::TrustedCommitteeSizeMismatch);
     }
-    let trusted = trusted_witness_public_keys.iter().copied().collect::<BTreeSet<_>>();
+    let trusted = trusted_witness_public_keys
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
     if trusted.len() != policy.committee_size {
         return Err(StatefulOperationWitnessError::DuplicateTrustedWitnessKey);
     }
@@ -501,7 +503,6 @@ pub fn verify_operation_journal_witness_quorum(
     })
 }
 
-
 /// Verify a quorum while enforcing checkpoint and witness-receipt freshness.
 /// Signature validity alone does not prevent replay of a stale view.
 pub fn verify_operation_journal_witness_quorum_with_freshness(
@@ -524,11 +525,7 @@ pub fn verify_operation_journal_witness_quorum_with_freshness(
         policy,
         receipts,
     )?;
-    candidate.verify_freshness(
-        trusted_host_public_key,
-        now_unix_secs,
-        freshness,
-    )?;
+    candidate.verify_freshness(trusted_host_public_key, now_unix_secs, freshness)?;
     let maximum_timestamp = now_unix_secs.saturating_add(freshness.max_future_skew_secs);
     for receipt in receipts {
         if receipt.timestamp_unix_secs > maximum_timestamp {
@@ -636,7 +633,8 @@ mod tests {
         fn load(
             &self,
             session_fingerprint: [u8; 32],
-        ) -> Result<Option<StoredOperationWitnessState>, OperationJournalWitnessStoreError> {
+        ) -> Result<Option<StoredOperationWitnessState>, OperationJournalWitnessStoreError>
+        {
             self.state
                 .lock()
                 .map(|state| state.get(&session_fingerprint).cloned())
@@ -787,7 +785,11 @@ mod tests {
         witness
             .commit_checkpoint(candidate_a.clone(), Some(&proof_a))
             .unwrap_or_else(|error| panic!("first successor failed: {error:?}"));
-        assert!(witness.commit_checkpoint(candidate_b, Some(&proof_b)).is_err());
+        assert!(
+            witness
+                .commit_checkpoint(candidate_b, Some(&proof_b))
+                .is_err()
+        );
         assert_eq!(
             witness
                 .retained_state([7; 32])
@@ -797,7 +799,6 @@ mod tests {
             candidate_a
         );
     }
-
 
     #[test]
     fn concurrent_competing_successors_have_exactly_one_witness_winner() {
@@ -851,7 +852,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn same_wal_head_can_be_renewed_at_a_later_timestamp() {
         let host = SigningKey::from_bytes(&[15; 32]);
@@ -891,9 +891,7 @@ mod tests {
         assert_eq!(renewed.journal_sequence, first.journal_sequence);
         assert_eq!(renewed.wal_chain_digest, first.wal_chain_digest);
         assert_eq!(renewed.merkle_root, first.merkle_root);
-        assert!(
-            renewal_receipt.timestamp_unix_secs >= first_receipt.timestamp_unix_secs
-        );
+        assert!(renewal_receipt.timestamp_unix_secs >= first_receipt.timestamp_unix_secs);
     }
 
     #[test]
@@ -967,7 +965,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn one_byzantine_double_signer_cannot_create_two_three_of_four_quorums() {
         use std::time::{SystemTime, UNIX_EPOCH};
@@ -1001,54 +998,49 @@ mod tests {
         let honest_b_receipt = commit_honest(&honest_b, &candidate_a, &proof_a);
         let honest_c_receipt = commit_honest(&honest_c, &candidate_b, &proof_b);
 
-        let make_byzantine_receipt =
-            |candidate: &OperationJournalCheckpoint,
-             previous: &OperationJournalCheckpoint,
-             signer: &SigningKey| {
-                let session = candidate.session_fingerprint;
-                let generation = 2;
-                let previous_fingerprint = Some(
-                    previous
-                        .fingerprint()
-                        .unwrap_or_else(|error| panic!("previous fingerprint failed: {error:?}")),
-                );
-                let checkpoint_fingerprint = candidate
+        let make_byzantine_receipt = |candidate: &OperationJournalCheckpoint,
+                                      previous: &OperationJournalCheckpoint,
+                                      signer: &SigningKey| {
+            let session = candidate.session_fingerprint;
+            let generation = 2;
+            let previous_fingerprint = Some(
+                previous
                     .fingerprint()
-                    .unwrap_or_else(|error| panic!("candidate fingerprint failed: {error:?}"));
-                let witness_public_key = signer.verifying_key().to_bytes();
-                let timestamp_unix_secs = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_else(|error| panic!("system clock failed: {error:?}"))
-                    .as_secs();
-                let message = stateful_operation_witness_message(
-                    &session,
-                    generation,
-                    previous_fingerprint.as_ref(),
-                    &checkpoint_fingerprint,
-                    &witness_public_key,
-                    timestamp_unix_secs,
-                );
-                StatefulOperationWitnessReceipt {
-                    session_fingerprint: session,
-                    generation,
-                    previous_checkpoint_fingerprint: previous_fingerprint,
-                    checkpoint_fingerprint,
-                    witness_public_key,
-                    timestamp_unix_secs,
-                    signature: signer.sign(&message).to_bytes(),
-                }
-            };
+                    .unwrap_or_else(|error| panic!("previous fingerprint failed: {error:?}")),
+            );
+            let checkpoint_fingerprint = candidate
+                .fingerprint()
+                .unwrap_or_else(|error| panic!("candidate fingerprint failed: {error:?}"));
+            let witness_public_key = signer.verifying_key().to_bytes();
+            let timestamp_unix_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_else(|error| panic!("system clock failed: {error:?}"))
+                .as_secs();
+            let message = stateful_operation_witness_message(
+                &session,
+                generation,
+                previous_fingerprint.as_ref(),
+                &checkpoint_fingerprint,
+                &witness_public_key,
+                timestamp_unix_secs,
+            );
+            StatefulOperationWitnessReceipt {
+                session_fingerprint: session,
+                generation,
+                previous_checkpoint_fingerprint: previous_fingerprint,
+                checkpoint_fingerprint,
+                witness_public_key,
+                timestamp_unix_secs,
+                signature: signer.sign(&message).to_bytes(),
+            }
+        };
         let byzantine_a = make_byzantine_receipt(&candidate_a, &previous, &byzantine);
         let byzantine_b = make_byzantine_receipt(&candidate_b, &previous, &byzantine);
         let policy = OperationJournalWitnessQuorumPolicy::new(4, 1, 3)
             .unwrap_or_else(|error| panic!("quorum policy invalid: {error:?}"));
         let host_public_key = host.verifying_key().to_bytes();
 
-        let quorum_a = [
-            byzantine_a.clone(),
-            honest_a_receipt,
-            honest_b_receipt,
-        ];
+        let quorum_a = [byzantine_a.clone(), honest_a_receipt, honest_b_receipt];
         assert!(
             verify_operation_journal_witness_quorum(
                 Some(&previous),
@@ -1082,7 +1074,6 @@ mod tests {
             })
         );
     }
-
 
     #[test]
     fn future_witness_receipts_are_rejected_even_with_valid_signatures() {
