@@ -489,7 +489,7 @@ mod tests {
         let initial = verify_startup_anchor(&store, [3; 16], head(0, 0, None), &key.verifying_key())
             .unwrap_or_else(|error| panic!("genesis verification failed: {error:?}"));
         let (checkpoint, _) =
-            advance_verified_anchor(&store, initial, head(1, 1, Some(1)), &key)
+            advance_verified_anchor(&store, &initial, head(1, 1, Some(1)), &key)
                 .unwrap_or_else(|error| panic!("checkpoint advance failed: {error:?}"));
         verify_checkpoint_signature(&checkpoint, &key.verifying_key())
             .unwrap_or_else(|error| panic!("signature failed: {error:?}"));
@@ -614,4 +614,147 @@ mod tests {
             Some(JournalAnchorError::OperationSequenceRegression)
         );
     }
+    #[test]
+    fn empty_wal_requires_an_explicit_signed_genesis_checkpoint() {
+        let store = MemoryAnchorStore::default();
+        let key = signing_key();
+        let journal_id = [31; 16];
+        let genesis = verify_startup_anchor(
+            &store,
+            journal_id,
+            head(0, 0, None),
+            &key.verifying_key(),
+        )
+        .unwrap_or_else(|error| panic!("empty journal verify failed: {error:?}"));
+        let (checkpoint, _) = advance_verified_anchor(
+            &store,
+            &genesis,
+            head(0, 0, None),
+            &key,
+        )
+        .unwrap_or_else(|error| panic!("genesis checkpoint failed: {error:?}"));
+        assert_eq!(checkpoint.statement.journal_sequence, 0);
+        let restored = verify_startup_anchor(
+            &store,
+            journal_id,
+            head(0, 0, None),
+            &key.verifying_key(),
+        )
+        .unwrap_or_else(|error| panic!("anchored genesis verify failed: {error:?}"));
+        assert_eq!(restored.previous_checkpoint_digest, Some(checkpoint.checkpoint_digest()));
+    }
+
+    #[test]
+    fn anchored_wal_recovery_requires_checkpoint_before_and_after_unknown_recovery() {
+        use crate::m1_session::M1Permission;
+        use crate::operation_evidence::{OperationContext, OperationDirection, OperationId, OperationState};
+        use crate::operation_evidence_wal::{DurableOperationEvidenceJournal, DurableOperationJournalError};
+
+        let path = std::env::temp_dir().join(format!(
+            "xenia-anchored-wal-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let journal_id = [33; 16];
+        let session = [34; 32];
+        let key = signing_key();
+        let context = OperationContext {
+            session_fingerprint: session,
+            lane: M1Permission::InjectInput,
+            direction: OperationDirection::ViewerToHost,
+            resource_digest: [35; 32],
+            consent_reference_digest: [36; 32],
+            policy_digest: [37; 32],
+            authority_commitment_digest: Some([38; 32]),
+            authority_epoch: Some(7),
+        };
+        let first_id = OperationId([41; 16]);
+        let second_id = OperationId([42; 16]);
+        {
+            let mut writer = DurableOperationEvidenceJournal::open(&path, session, 100)
+                .unwrap_or_else(|error| panic!("initial WAL open failed: {error:?}"));
+            writer
+                .admit(first_id, 1, context, 1, [51; 32])
+                .unwrap_or_else(|error| panic!("first admission failed: {error:?}"));
+            writer
+                .mark_attempted(first_id, 2, [52; 32])
+                .unwrap_or_else(|error| panic!("first attempt failed: {error:?}"));
+            let store = MemoryAnchorStore::default();
+            let initial_head = writer.head_candidate();
+            let initial_checkpoint = sign_journal_anchor(journal_id, initial_head, [0; 32], &key);
+            store
+                .compare_and_advance(journal_id, None, initial_checkpoint)
+                .unwrap_or_else(|error| panic!("initial checkpoint store failed: {error:?}"));
+            drop(writer);
+
+            let mut reopened = DurableOperationEvidenceJournal::open_unrecovered(&path, session, 100)
+                .unwrap_or_else(|error| panic!("unrecovered WAL open failed: {error:?}"));
+            assert_eq!(
+                reopened
+                    .admit(second_id, 2, context, 3, [53; 32])
+                    .err(),
+                Some(DurableOperationJournalError::RecoveryNotCompleted)
+            );
+
+            let verified = verify_startup_anchor(
+                &store,
+                journal_id,
+                reopened.head_candidate(),
+                &key.verifying_key(),
+            )
+            .unwrap_or_else(|error| panic!("startup checkpoint verification failed: {error:?}"));
+            reopened
+                .acknowledge_anchor_checkpoint(&verified)
+                .unwrap_or_else(|error| panic!("startup checkpoint acknowledgement failed: {error:?}"));
+            reopened
+                .recover_interrupted_attempts()
+                .unwrap_or_else(|error| panic!("interrupted attempt recovery failed: {error:?}"));
+            assert_eq!(
+                reopened.snapshot(first_id).unwrap().state,
+                OperationState::Unknown
+            );
+            assert_eq!(
+                reopened.admit(second_id, 2, context, 4, [54; 32]).err(),
+                Some(DurableOperationJournalError::AnchorCheckpointRequired)
+            );
+
+            let (_, after_recovery) = advance_verified_anchor(
+                &store,
+                &verified,
+                reopened.head_candidate(),
+                &key,
+            )
+            .unwrap_or_else(|error| panic!("recovery checkpoint advance failed: {error:?}"));
+            reopened
+                .acknowledge_anchor_checkpoint(&after_recovery)
+                .unwrap_or_else(|error| panic!("recovery checkpoint acknowledgement failed: {error:?}"));
+
+            reopened
+                .admit(second_id, 2, context, 4, [54; 32])
+                .unwrap_or_else(|error| panic!("second admission failed: {error:?}"));
+            assert_eq!(
+                reopened.mark_attempted(second_id, 5, [55; 32]).err(),
+                Some(DurableOperationJournalError::AnchorCheckpointRequired)
+            );
+
+            let (_, after_admission) = advance_verified_anchor(
+                &store,
+                &after_recovery,
+                reopened.head_candidate(),
+                &key,
+            )
+            .unwrap_or_else(|error| panic!("admission checkpoint advance failed: {error:?}"));
+            reopened
+                .acknowledge_anchor_checkpoint(&after_admission)
+                .unwrap_or_else(|error| panic!("admission checkpoint acknowledgement failed: {error:?}"));
+            reopened
+                .mark_attempted(second_id, 5, [55; 32])
+                .unwrap_or_else(|error| panic!("attempt after checkpoint failed: {error:?}"));
+            assert_eq!(reopened.snapshot(second_id).unwrap().state, OperationState::Attempted);
+        }
+        let _ = std::fs::remove_file(&path);
+        let lock_path = path.with_extension("wal.lock");
+        let _ = std::fs::remove_file(lock_path);
+    }
+
 }
