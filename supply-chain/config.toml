@@ -197,12 +197,14 @@ version = "1.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.aws-lc-rs]]
-version = "1.17.3"
+version = "1.18.1"
 criteria = "safe-to-deploy"
+notes = "Version-specific local maintainer delta review recorded in docs/security/audits/aws-lc-1.18.1.md. This review addresses the upstream padded-block-decryption advisory and upstream API hardening; it is not an independent third-party cryptographic audit."
 
 [[exemptions.aws-lc-sys]]
-version = "0.43.0"
+version = "0.45.0"
 criteria = "safe-to-deploy"
+notes = "Version-specific local maintainer delta review recorded in docs/security/audits/aws-lc-1.18.1.md. Includes upstream AWS-LC v5.7.0 EVP_DecryptUpdate correction; this is not an independent third-party cryptographic audit."
 
 [[exemptions.axum]]
 version = "0.8.9"
