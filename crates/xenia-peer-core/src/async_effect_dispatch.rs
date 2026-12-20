@@ -861,8 +861,10 @@ impl TransportDispatchGate {
         &self,
         request: DispatchRequest,
     ) -> Result<DispatchPermit, DispatchGateError> {
-        let snapshot_request =
-            dispatch_request_from_snapshot(request.admission_snapshot, request.journal_instance_id)?;
+        let snapshot_request = dispatch_request_from_snapshot(
+            request.admission_snapshot,
+            request.journal_instance_id,
+        )?;
         if snapshot_request != request {
             return Err(DispatchGateError::OperationIdentityMismatch);
         }
@@ -1041,9 +1043,7 @@ impl TransportDispatchGate {
             DispatchDirection::ViewerToHost => EvidenceDirection::ViewerToHost,
         };
         let operation_id = request.operation_id;
-        if let Err(journal_error) =
-            journal.validate_dispatch_binding(&request.admission_snapshot)
-        {
+        if let Err(journal_error) = journal.validate_dispatch_binding(&request.admission_snapshot) {
             // A binding rejection before Attempted cannot invoke an effect.
             // Release the consumed capability only when the exact writer is
             // healthy and the operation remains Admitted.
@@ -2887,13 +2887,13 @@ mod tests {
         for sequence in 1..=MAX_OUTSTANDING_ASYNC_DISPATCHES as u64 {
             permits.push(
                 gate.prepare_after_admission(request_with_sequence(sequence))
-                .unwrap_or_else(|error| panic!("prepare {sequence} failed: {error:?}")),
+                    .unwrap_or_else(|error| panic!("prepare {sequence} failed: {error:?}")),
             );
         }
         let next_sequence = MAX_OUTSTANDING_ASYNC_DISPATCHES as u64 + 1;
         assert_eq!(
             gate.prepare_after_admission(request_with_sequence(next_sequence))
-            .err(),
+                .err(),
             Some(DispatchGateError::OperationCapacityFull)
         );
         drop(permits);
