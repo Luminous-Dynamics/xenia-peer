@@ -851,6 +851,51 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn same_wal_head_can_be_renewed_at_a_later_timestamp() {
+        let host = SigningKey::from_bytes(&[15; 32]);
+        let signer = SigningKey::from_bytes(&[16; 32]);
+        let witness = witness(MemoryWitnessStore::default(), &host, &signer);
+        let empty = genesis(&host);
+        witness
+            .commit_checkpoint(empty.clone(), None)
+            .unwrap_or_else(|error| panic!("genesis commit failed: {error:?}"));
+
+        let records = [[91; 32]];
+        let first = make_checkpoint(&records, [7; 32], 9, &host, 110, Some(1));
+        let first_proof = OperationJournalConsistencyProof::create(
+            &empty,
+            &first,
+            &records,
+            &host.verifying_key().to_bytes(),
+        )
+        .unwrap_or_else(|error| panic!("first proof failed: {error:?}"));
+        let first_receipt = witness
+            .commit_checkpoint(first.clone(), Some(&first_proof))
+            .unwrap_or_else(|error| panic!("first checkpoint failed: {error:?}"));
+        assert_eq!(first_receipt.generation, 2);
+
+        let renewed = make_checkpoint(&records, [7; 32], 9, &host, 120, Some(1));
+        let renewal_proof = OperationJournalConsistencyProof::create(
+            &first,
+            &renewed,
+            &records,
+            &host.verifying_key().to_bytes(),
+        )
+        .unwrap_or_else(|error| panic!("renewal proof failed: {error:?}"));
+        let renewal_receipt = witness
+            .commit_checkpoint(renewed.clone(), Some(&renewal_proof))
+            .unwrap_or_else(|error| panic!("same-head renewal failed: {error:?}"));
+        assert_eq!(renewal_receipt.generation, 3);
+        assert_eq!(renewed.journal_sequence, first.journal_sequence);
+        assert_eq!(renewed.wal_chain_digest, first.wal_chain_digest);
+        assert_eq!(renewed.merkle_root, first.merkle_root);
+        assert!(
+            renewal_receipt.timestamp_unix_secs >= first_receipt.timestamp_unix_secs
+        );
+    }
+
     #[test]
     fn quorum_policy_requires_an_honest_intersection() {
         let safe = OperationJournalWitnessQuorumPolicy::new(4, 1, 3)
