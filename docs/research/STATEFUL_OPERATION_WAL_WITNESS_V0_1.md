@@ -43,6 +43,28 @@ For example, a 4-member committee tolerating one Byzantine witness requires a 3-
 
 This guarantee depends on operational independence: distinct keys must belong to genuinely separate administrators/failure domains, and their storage must actually implement the durable CAS contract. Four keys held by one process or one administrator are not four independent witnesses.
 
+## v0.1 quorum-frontier limitation
+
+The current verifier requires every receipt in one quorum to name the same predecessor checkpoint fingerprint. This is a deliberately narrow common-frontier rule: it makes quorum verification straightforward, but a healthy witness that is merely behind the selected frontier cannot vote until it first catches up. This is an availability limitation, not a reason to accept a caller-chosen predecessor.
+
+A future protocol version should support per-witness predecessor attestations. Each receipt should carry the witness's exact retained predecessor checkpoint (or a separately addressable, content-addressed checkpoint reference) and a consistency proof from that predecessor to the candidate. The verifier must check for every receipt that:
+
+1. the predecessor is host-signed by the pinned host key and has the same session and clock domain;
+2. the candidate is a strict append-only extension of that exact predecessor;
+3. the predecessor is no newer than the candidate, and all signed sequence/high-water fields are monotonic;
+4. the witness receipt signs the exact predecessor fingerprint, candidate fingerprint, generation and witness identity;
+5. no duplicate witness identity is counted twice.
+
+The quorum intersection rule remains unchanged: any two accepted quorums must intersect in more than f identities, and each honest witness's durable CAS refuses a second successor of its own retained predecessor. A verifier must not normalize different predecessor checkpoints to a common caller-supplied digest or silently discard the per-witness proof. This is a v0.2 protocol extension; the v0.1 common-frontier verifier remains the only implemented path here.
+
+## A3 composition boundary
+
+A quorum witness checkpoint is not itself permission to execute an effect. A quorum-anchored A3 capability must bind the exact durable Attempted record: canonical operation ID, operation sequence, session, authority epoch, permission lane, context digest, event sequence/hash, Attempted evidence digest, WAL head sequence and digest, and the exact quorum checkpoint fingerprint plus the verified witness identities and policy.
+
+The issuance verifier must prove that the WAL head checkpoint commits the exact Attempted record, not merely that a quorum signed some checkpoint from the same session. The live A3 owner must still compare the capability's authority epoch with current revocation/consent state inside the owner's actual commit linearization point. A witness quorum protects checkpoint history; it is not a revocation lock and it does not prove the external effect's truth.
+
+The right next integration is a new, explicitly typed QuorumAnchoredAttempt capability and verifier. Do not adapt the single-witness JournalHeadWitness trait by returning one member of a quorum; that would silently downgrade the security contract. Until the new adapter exists, the single-witness A3 capability and quorum checkpoint service remain separate trust paths.
+
 ## Relationship to other systems
 
 - TUF uses versioned metadata, expiry, and persisted trusted versions to resist rollback and freeze attacks. Xenia applies a similar freshness/monotonicity discipline to operation-execution history rather than software-update metadata.
