@@ -1,0 +1,354 @@
+{
+  "schema": "xenia-operation-wal-witness-benchmark-v0.1",
+  "issue": 590,
+  "status": "preregistered_unmeasured",
+  "implementation": {
+    "branch": "research/xenia-operation-wal-witness-v0.1",
+    "module": "crates/xenia-peer-core/src/operation_evidence_checkpoint.rs",
+    "extends": "research/xenia-durable-operation-wal-v0.1",
+    "live_restore_integration": false,
+    "remote_witness_service": false,
+    "witness_store_durability": false,
+    "merkle_hash": "BLAKE3 with Xenia domain-separated leaf/node/empty tags",
+    "proof_construction": "CT-style RFC 9162 tree shape; not RFC 9162 wire compatible",
+    "maximum_wal_bytes": 33554432,
+    "maximum_record_bytes": 1024,
+    "maximum_records": 32768,
+    "record_hash_memory_bytes_at_max": 1048576,
+    "maximum_proof_nodes": 64,
+    "maximum_witnesses": 64,
+    "continuity_only_not_semantic_validation": true,
+    "durable_witness_state_store": false
+  },
+  "invariants": {
+    "checkpoint_binds_session_clock_wal_sequence_wal_head_merkle_root_and_operation_highwater": true,
+    "checkpoint_signature_key_must_be_pinned_separately": true,
+    "checkpoint_head_record_is_included_in_merkle_root": true,
+    "checkpoint_wal_hash_chain_head_matches_last_record_hash": true,
+    "replay_reconstructs_identical_record_hash_sequence": true,
+    "consistency_proof_proves_exact_old_prefix_in_new_tree": true,
+    "empty_tree_checkpoint_can_extend_to_nonempty_tree": true,
+    "checkpoint_sequence_never_regresses": true,
+    "same_height_different_root_or_head_is_rejected": true,
+    "same_host_key_required_without_explicit_key_transition": true,
+    "session_and_clock_domain_must_match": true,
+    "operation_sequence_highwater_never_regresses": true,
+    "host_key_cannot_be_counted_as_independent_witness": true,
+    "witness_keys_must_be_unique_and_configured": true,
+    "nonzero_m_of_n_quorum_required": true,
+    "bundle_previous_checkpoint_must_match_external_retained_checkpoint": true,
+    "freshness_policy_can_reject_stale_or_future_checkpoints": true,
+    "first_checkpoint_is_explicit_trust_on_first_use": true
+  },
+  "scenarios": [
+    {
+      "id": "WIT-001",
+      "name": "checkpoint-on-empty-wal",
+      "expected": "SignedEmptyRoot"
+    },
+    {
+      "id": "WIT-002",
+      "name": "append-from-empty-checkpoint",
+      "expected": "ValidConsistencyExtension"
+    },
+    {
+      "id": "WIT-003",
+      "name": "checkpoint-after-commit-and-restart",
+      "expected": "ByteIdenticalCheckpoint"
+    },
+    {
+      "id": "WIT-004",
+      "name": "same-head-checkpoint-replay",
+      "expected": "IdempotentSameCheckpoint"
+    },
+    {
+      "id": "WIT-005",
+      "name": "rollback-to-older-valid-wal",
+      "expected": "RejectedByRetainedWitnessSequence"
+    },
+    {
+      "id": "WIT-006",
+      "name": "same-height-different-merkle-root",
+      "expected": "ForkRejected"
+    },
+    {
+      "id": "WIT-007",
+      "name": "different-later-tree-without-prefix",
+      "expected": "ConsistencyProofRejected"
+    },
+    {
+      "id": "WIT-008",
+      "name": "wrong-host-key",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-009",
+      "name": "host-key-change-without-transition",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-010",
+      "name": "clock-domain-mismatch",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-011",
+      "name": "session-fingerprint-mismatch",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-012",
+      "name": "checkpoint-timestamp-regression",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-013",
+      "name": "checkpoint-expired-under-policy",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-014",
+      "name": "checkpoint-too-far-in-future",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-015",
+      "name": "truncated-consistency-proof",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-016",
+      "name": "extra-consistency-proof-node",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-017",
+      "name": "altered-consistency-proof-node",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-018",
+      "name": "reordered-consistency-proof-nodes",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-019",
+      "name": "wrong-old-size-or-new-size",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-020",
+      "name": "invalid-head-inclusion-proof",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-021",
+      "name": "candidate-head-not-last-merkle-leaf",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-022",
+      "name": "duplicate-witness-key",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-023",
+      "name": "untrusted-witness-key",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-024",
+      "name": "host-key-counted-as-witness",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-025",
+      "name": "zero-witness-quorum",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-026",
+      "name": "insufficient-m-of-n-witnesses",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-027",
+      "name": "bundle-substitutes-previous-checkpoint",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-028",
+      "name": "witness-signed-before-candidate-checkpoint-time",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-029",
+      "name": "witness-signature-from-future",
+      "expected": "Rejected"
+    },
+    {
+      "id": "WIT-030",
+      "name": "wal-tail-truncated-on-recovery",
+      "expected": "MerkleRootMatchesVerifiedRetainedPrefix"
+    },
+    {
+      "id": "WIT-031",
+      "name": "complete-record-corruption",
+      "expected": "WALOpenFailsBeforeCheckpoint"
+    },
+    {
+      "id": "WIT-032",
+      "name": "process-kill-after-checkpoint-before-witness-acceptance",
+      "expected": "NoNewWitnessHighwater"
+    },
+    {
+      "id": "WIT-033",
+      "name": "process-kill-after-witness-acceptance-before-local-cache-write",
+      "expected": "RemoteWitnessHighwaterStillDetectsRollback"
+    },
+    {
+      "id": "WIT-034",
+      "name": "different-witnesses-see-conflicting-heads",
+      "expected": "DistributorGossipAlertsSplitView"
+    },
+    {
+      "id": "WIT-035",
+      "name": "maximum-wal-record-count",
+      "expected": "ProofNodeAndMemoryBoundsRespected"
+    },
+    {
+      "id": "WIT-036",
+      "name": "consistency-proof-does-not-attest-suffix-semantics",
+      "expected": "ContinuityOnlyNoSemanticClaim",
+      "assert": [
+        "old-prefix-preserved",
+        "suffix-state-replay-not-claimed",
+        "semantic-witness-requires-record-bodies"
+      ]
+    },
+    {
+      "id": "WIT-037",
+      "name": "two-competing-children-of-one-retained-witness-head",
+      "expected": "DurableWitnessStoreAcceptsAtMostOneChild",
+      "assert": [
+        "atomic-compare-and-swap-retained-head",
+        "competing-child-rejected"
+      ]
+    },
+    {
+      "id": "WIT-038",
+      "name": "witness-process-crash-before-and-after-head-sync",
+      "expected": "NoAcknowledgementBeforeDurableHead",
+      "assert": [
+        "sync-new-head-before-acceptance-response",
+        "restart-recovers-single-monotonic-head"
+      ]
+    },
+    {
+      "id": "WIT-039",
+      "name": "consistency-proof-at-maximum-wal-size",
+      "expected": "ProofBoundRespected",
+      "assert": [
+        "record_count_32768",
+        "proof_nodes_at_most_64",
+        "root_and_extension_verify"
+      ]
+    }
+  ],
+  "current_test_coverage": {
+    "merkle_consistency_prefix_pairs": 96,
+    "merkle_inclusion_tree_sizes": 96,
+    "independent_witness_quorum": 2,
+    "replay_identical_checkpoint": true,
+    "forked_history_rejected": true,
+    "freshness_policy_unit_test": true,
+    "host_witness_key_separation": true,
+    "live_process_crash_campaign": false,
+    "remote_witness_network": false,
+    "cross_witness_gossip": false,
+    "maximum_wal_size_consistency_proof_test": true
+  },
+  "provisional_targets_not_results": {
+    "consistency_proof_nodes_at_max_wal": 64,
+    "record_hash_memory_bytes_at_max": 1048576,
+    "checkpoint_generation_p99_ms": 25,
+    "consistency_proof_generation_p99_ms": 25,
+    "consistency_proof_verification_p99_ms": 1,
+    "three_witness_quorum_verification_p99_ms": 5,
+    "rollback_acceptances": 0,
+    "fork_acceptances": 0,
+    "malformed_proof_acceptances": 0,
+    "wrong_key_or_quorum_acceptances": 0,
+    "crash_restore_divergence_acceptances": 0
+  },
+  "benchmark_matrix": {
+    "record_counts": [
+      100,
+      1000,
+      10000,
+      32768
+    ],
+    "previous_tree_sizes": [
+      "0",
+      "1",
+      "floor(n/2)",
+      "n-1"
+    ],
+    "operations": [
+      "merkle_root",
+      "head_inclusion_proof",
+      "consistency_proof_generation",
+      "consistency_proof_verification",
+      "checkpoint_sign",
+      "checkpoint_verify",
+      "witness_sign",
+      "m_of_n_verify"
+    ],
+    "witness_quorums": [
+      "1-of-1",
+      "2-of-3",
+      "3-of-5",
+      "5-of-7"
+    ],
+    "baselines": [
+      "hash-chain-head-only",
+      "signed-checkpoint-no-witness",
+      "signed-checkpoint-with-merkle-consistency",
+      "m-of-n-witnessed-checkpoint"
+    ],
+    "adversarial_cases": [
+      "rollback",
+      "split-view",
+      "wrong-root",
+      "wrong-size",
+      "altered-proof",
+      "missing-node",
+      "extra-node",
+      "reordered-node",
+      "key-substitution",
+      "witness-collusion",
+      "same-admin-witnesses",
+      "clock-skew",
+      "stale-checkpoint"
+    ]
+  },
+  "measurement_requirements": {
+    "record_cpu_os_rust_version_allocator": true,
+    "p50_p95_p99_p999_for_each_operation": true,
+    "raw_samples_and_commit_sha": true,
+    "memory_per_record_and_peak_checkpoint_memory": true,
+    "witness_roundtrip_latency_separate_from_local_crypto": true,
+    "report_witness_independence_model": true,
+    "report_unavailable_witness_policy": true,
+    "distinguish_test_model_from_remote_multi_process_results": true,
+    "record_witness_store_fsync_and_cas_latency": true,
+    "separate_continuity_witness_from_semantic_witness": true
+  },
+  "industry_comparison": {
+    "certificate_transparency": "Compare Merkle consistency proof sizes and verifier cost to RFC 9162's append-only tree construction; no claim of protocol compatibility.",
+    "tuf": "Use persisted trusted high-water metadata and configurable freshness/expiry; test rollback and freeze separately.",
+    "sigstore_rekor": "Require logically separate independent witnesses, retained state, and checkpoint distribution/gossip for split-view detection.",
+    "postgresql": "Measure local WAL sync and replay separately from remote witness acceptance.",
+    "kafka": "Keep operation evidence stages distinct from broker delivery acknowledgements and downstream application."
+  }
+}
