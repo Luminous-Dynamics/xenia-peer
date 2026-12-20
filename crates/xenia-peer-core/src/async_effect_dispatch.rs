@@ -861,6 +861,11 @@ impl TransportDispatchGate {
         &self,
         request: DispatchRequest,
     ) -> Result<DispatchPermit, DispatchGateError> {
+        let snapshot_request =
+            dispatch_request_from_snapshot(request.admission_snapshot, request.journal_instance_id)?;
+        if snapshot_request != request {
+            return Err(DispatchGateError::OperationIdentityMismatch);
+        }
         let mut inner = self.lock()?;
         if request.session_fingerprint != inner.session_fingerprint {
             return Err(DispatchGateError::SessionMismatch);
@@ -1464,29 +1469,37 @@ mod tests {
     }
 
     fn request(id: u8) -> DispatchRequest {
+        request_with_sequence(u64::from(id))
+    }
+
+    fn request_with_sequence(operation_sequence: u64) -> DispatchRequest {
         let session_fingerprint = [1; 32];
         let lane = M1Permission::StreamFrame;
-        let direction = DispatchDirection::HostToViewer;
-        let context_digest = [id.wrapping_add(20); 32];
         let authority_epoch = 7;
-        let operation_sequence = u64::from(id);
-        DispatchRequest {
-            operation_id: derive_dispatch_operation_id(
-                session_fingerprint,
-                authority_epoch,
-                lane,
-                direction,
-                operation_sequence,
-                context_digest,
-            ),
-            operation_sequence,
+        let context = wal_context(
             session_fingerprint,
-            lane,
-            direction,
-            context_digest,
             authority_epoch,
-            journal_instance_id: [0; 16],
-        }
+            lane,
+            EvidenceDirection::HostToViewer,
+        );
+        let context_digest = context.digest();
+        let operation_id = derive_dispatch_operation_id(
+            session_fingerprint,
+            authority_epoch,
+            lane,
+            DispatchDirection::HostToViewer,
+            operation_sequence,
+            context_digest,
+        );
+        let snapshot = OperationSnapshot {
+            operation_id,
+            operation_sequence,
+            context,
+            state: OperationState::Admitted,
+            reconciliation_digest: None,
+        };
+        dispatch_request_from_snapshot(snapshot, [0; 16])
+            .unwrap_or_else(|error| panic!("dispatch request construction failed: {error:?}"))
     }
 
     fn temp_wal_path() -> std::path::PathBuf {
@@ -2818,25 +2831,7 @@ mod tests {
     fn completed_dispatches_do_not_consume_outstanding_capacity() {
         let gate = gate();
         for id in 1_u64..=10_000 {
-            let context_digest = [id.to_le_bytes()[0]; 32];
-            let operation_id = derive_dispatch_operation_id(
-                [1; 32],
-                7,
-                M1Permission::StreamFrame,
-                DispatchDirection::HostToViewer,
-                id,
-                context_digest,
-            );
-            let request = DispatchRequest {
-                operation_id,
-                operation_sequence: id,
-                session_fingerprint: [1; 32],
-                lane: M1Permission::StreamFrame,
-                direction: DispatchDirection::HostToViewer,
-                context_digest,
-                authority_epoch: 7,
-                journal_instance_id: [0; 16],
-            };
+            let request = request_with_sequence(id);
             let permit = gate
                 .prepare_after_admission(request)
                 .unwrap_or_else(|error| panic!("prepare {id} failed: {error:?}"));
@@ -2890,49 +2885,14 @@ mod tests {
         let gate = gate();
         let mut permits = Vec::with_capacity(MAX_OUTSTANDING_ASYNC_DISPATCHES);
         for sequence in 1..=MAX_OUTSTANDING_ASYNC_DISPATCHES as u64 {
-            let context_digest = [sequence.to_le_bytes()[0]; 32];
-            let operation_id = derive_dispatch_operation_id(
-                [1; 32],
-                7,
-                M1Permission::StreamFrame,
-                DispatchDirection::HostToViewer,
-                sequence,
-                context_digest,
-            );
             permits.push(
-                gate.prepare_after_admission(DispatchRequest {
-                    operation_id,
-                    operation_sequence: sequence,
-                    session_fingerprint: [1; 32],
-                    lane: M1Permission::StreamFrame,
-                    direction: DispatchDirection::HostToViewer,
-                    context_digest,
-                    authority_epoch: 7,
-                    journal_instance_id: [0; 16],
-                })
+                gate.prepare_after_admission(request_with_sequence(sequence))
                 .unwrap_or_else(|error| panic!("prepare {sequence} failed: {error:?}")),
             );
         }
         let next_sequence = MAX_OUTSTANDING_ASYNC_DISPATCHES as u64 + 1;
-        let context_digest = [next_sequence.to_le_bytes()[0]; 32];
         assert_eq!(
-            gate.prepare_after_admission(DispatchRequest {
-                operation_id: derive_dispatch_operation_id(
-                    [1; 32],
-                    7,
-                    M1Permission::StreamFrame,
-                    DispatchDirection::HostToViewer,
-                    next_sequence,
-                    context_digest,
-                ),
-                operation_sequence: next_sequence,
-                session_fingerprint: [1; 32],
-                lane: M1Permission::StreamFrame,
-                direction: DispatchDirection::HostToViewer,
-                context_digest,
-                authority_epoch: 7,
-                journal_instance_id: [0; 16],
-            })
+            gate.prepare_after_admission(request_with_sequence(next_sequence))
             .err(),
             Some(DispatchGateError::OperationCapacityFull)
         );
