@@ -74,6 +74,20 @@ pub enum DurableOperationJournalError {
     ReplayDivergence,
     /// A write/sync failed; the journal is poisoned and must be reopened.
     Poisoned,
+    /// The witnessed checkpoint is ahead of the local WAL.
+    AnchorAheadOfJournal {
+        /// Sequence retained by the independent anchor.
+        anchor_sequence: u64,
+        /// Sequence recovered from the local WAL.
+        journal_sequence: u64,
+    },
+    /// The local WAL does not contain the exact witnessed prefix.
+    AnchorHeadMismatch {
+        /// Sequence whose prefix commitment differed.
+        anchor_sequence: u64,
+    },
+    /// The on-disk WAL no longer matches this open writer's verified head.
+    JournalHeadMismatch,
 }
 
 impl fmt::Display for DurableOperationJournalError {
@@ -109,6 +123,21 @@ impl fmt::Display for DurableOperationJournalError {
                 )
             }
             Self::Poisoned => write!(f, "operation WAL is poisoned; reopen and reconcile"),
+            Self::AnchorAheadOfJournal {
+                anchor_sequence,
+                journal_sequence,
+            } => write!(
+                f,
+                "operation WAL anchor sequence {anchor_sequence} is ahead of local journal sequence {journal_sequence}"
+            ),
+            Self::AnchorHeadMismatch { anchor_sequence } => write!(
+                f,
+                "operation WAL does not contain the witnessed prefix at sequence {anchor_sequence}"
+            ),
+            Self::JournalHeadMismatch => write!(
+                f,
+                "operation WAL on disk no longer matches the open writer's verified head"
+            ),
         }
     }
 }
@@ -386,7 +415,7 @@ fn reserved_event_slots_for_state(state: OperationState) -> usize {
 /// The digest is an unkeyed local WAL-chain head. This value is not itself an
 /// authenticated anchor; callers must persist/authenticate it in a separate
 /// trust domain before relying on it for rollback detection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DurableOperationJournalHead {
     /// Authenticated session identity bound to the journal.
     pub session_fingerprint: [u8; 32],
@@ -821,6 +850,149 @@ impl DurableOperationEvidenceJournal {
             wal_chain_digest: self.last_record_hash,
             last_operation_sequence: self.last_operation_sequence,
         }
+    }
+
+    /// Verify that the local WAL contains the exact prefix committed by
+    /// an independently authenticated anchor.
+    ///
+    /// This scans and verifies the complete on-disk WAL, records the hash and
+    /// last admitted operation sequence at the anchor's journal height, and
+    /// compares both that prefix and the terminal file head against this
+    /// already-open writer. A valid older WAL is rejected when it is missing
+    /// the independently witnessed suffix.
+    ///
+    /// The caller must verify the anchor's signature/witness quorum before
+    /// calling this method. A local hash chain alone cannot detect rollback to
+    /// an older, internally valid prefix.
+    pub fn verify_anchored_prefix(
+        &self,
+        anchor: &DurableOperationJournalHead,
+    ) -> Result<(), DurableOperationJournalError> {
+        self.ensure_healthy()?;
+        if anchor.session_fingerprint != self.session_fingerprint {
+            return Err(DurableOperationJournalError::SessionFingerprintMismatch);
+        }
+        if anchor.clock_domain != self.clock_domain {
+            return Err(DurableOperationJournalError::ClockDomainMismatch);
+        }
+        if anchor.journal_sequence > self.journal_sequence {
+            return Err(DurableOperationJournalError::AnchorAheadOfJournal {
+                anchor_sequence: anchor.journal_sequence,
+                journal_sequence: self.journal_sequence,
+            });
+        }
+
+        let file_len = fs::metadata(&self.path)?.len();
+        if file_len > MAX_OPERATION_WAL_BYTES {
+            return Err(DurableOperationJournalError::CapacityFull);
+        }
+
+        let mut reader = BufReader::new(File::open(&self.path)?);
+        let mut sequence = 0_u64;
+        let mut previous_hash = [0_u8; 32];
+        let mut previous_tick = None;
+        let mut last_operation_sequence = None;
+        let mut anchor_hash = (anchor.journal_sequence == 0).then_some([0_u8; 32]);
+        let mut anchor_operation_sequence =
+            (anchor.journal_sequence == 0).then_some(None);
+
+        loop {
+            let mut length_bytes = [0_u8; 4];
+            match reader.read(&mut length_bytes[..1])? {
+                0 => break,
+                1 => {}
+                _ => {
+                    return Err(DurableOperationJournalError::CorruptRecord {
+                        sequence: sequence.saturating_add(1),
+                    });
+                }
+            }
+            if let Err(error) = reader.read_exact(&mut length_bytes[1..]) {
+                if error.kind() == io::ErrorKind::UnexpectedEof {
+                    return Err(DurableOperationJournalError::CorruptRecord {
+                        sequence: sequence.saturating_add(1),
+                    });
+                }
+                return Err(DurableOperationJournalError::Io(error));
+            }
+
+            let record_len = u32::from_le_bytes(length_bytes) as usize;
+            if record_len == 0 || record_len > MAX_OPERATION_WAL_RECORD_BYTES {
+                return Err(DurableOperationJournalError::CorruptRecord {
+                    sequence: sequence.saturating_add(1),
+                });
+            }
+            let mut encoded = vec![0_u8; record_len];
+            reader.read_exact(&mut encoded).map_err(|error| {
+                if error.kind() == io::ErrorKind::UnexpectedEof {
+                    DurableOperationJournalError::CorruptRecord {
+                        sequence: sequence.saturating_add(1),
+                    }
+                } else {
+                    DurableOperationJournalError::Io(error)
+                }
+            })?;
+
+            let record: WalRecord = bincode::deserialize(&encoded).map_err(|_| {
+                DurableOperationJournalError::CorruptRecord {
+                    sequence: sequence.saturating_add(1),
+                }
+            })?;
+            let canonical = bincode::serialize(&record)
+                .map_err(|error| DurableOperationJournalError::Codec(error.to_string()))?;
+            let expected_sequence = sequence
+                .checked_add(1)
+                .ok_or(DurableOperationJournalError::SequenceExhausted)?;
+            if canonical != encoded
+                || record.body.schema_version != OPERATION_WAL_SCHEMA_VERSION
+                || record.body.session_fingerprint != self.session_fingerprint
+                || record.body.clock_domain != self.clock_domain
+                || record.body.journal_sequence != expected_sequence
+                || record.body.previous_hash != previous_hash
+                || record.record_hash != wal_record_hash(&record.body)?
+            {
+                return Err(DurableOperationJournalError::CorruptRecord {
+                    sequence: expected_sequence,
+                });
+            }
+            let tick = record.body.command.at_ticks();
+            if previous_tick.is_some_and(|previous| tick < previous) {
+                return Err(DurableOperationJournalError::CorruptRecord {
+                    sequence: expected_sequence,
+                });
+            }
+            if let WalCommand::Admit {
+                operation_sequence, ..
+            } = record.body.command
+            {
+                if last_operation_sequence.is_some_and(|previous| operation_sequence <= previous) {
+                    return Err(DurableOperationJournalError::CorruptRecord {
+                        sequence: expected_sequence,
+                    });
+                }
+                last_operation_sequence = Some(operation_sequence);
+            }
+
+            sequence = expected_sequence;
+            previous_hash = record.record_hash;
+            previous_tick = Some(tick);
+            if sequence == anchor.journal_sequence {
+                anchor_hash = Some(previous_hash);
+                anchor_operation_sequence = Some(last_operation_sequence);
+            }
+        }
+
+        if sequence != self.journal_sequence || previous_hash != self.last_record_hash {
+            return Err(DurableOperationJournalError::JournalHeadMismatch);
+        }
+        if anchor_hash != Some(anchor.wal_chain_digest)
+            || anchor_operation_sequence != Some(anchor.last_operation_sequence)
+        {
+            return Err(DurableOperationJournalError::AnchorHeadMismatch {
+                anchor_sequence: anchor.journal_sequence,
+            });
+        }
+        Ok(())
     }
 
     /// Whether a failed append has poisoned this in-process writer.

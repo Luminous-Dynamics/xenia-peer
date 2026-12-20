@@ -9685,6 +9685,19 @@ dependencies = [
  "xenia-video",
  "xenia-wire",
 ]
+[[package]]
+name = "xenia-operation-wal-anchor"
+version = "0.0.0-m0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek 2.2.0",
+ "serde",
+ "thiserror 2.0.18",
+ "xenia-ledger",
+ "xenia-peer-core",
+]
+
+
 
 [[package]]
 name = "xenia-operator-agent"

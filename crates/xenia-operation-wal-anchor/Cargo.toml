@@ -1,0 +1,22 @@
+[package]
+name = "xenia-operation-wal-anchor"
+description = "Witness-backed anti-rollback anchors for Xenia operation WALs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license = "AGPL-3.0-or-later"
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+blake3 = "1"
+ed25519-dalek = "2"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+xenia-ledger = { path = "../xenia-ledger" }
+xenia-peer-core = { path = "../xenia-peer-core" }
+
+[lints]
+workspace = true
